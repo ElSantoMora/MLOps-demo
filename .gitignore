@@ -1,0 +1,22 @@
+# Datos generados (se recrean con data_generator/generate.py)
+data_generator/data/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Secretos y configuración local
+.env
+.env.*
+!.env.example
+*.pem
+.aws/
+
+# Artefactos de build y modelos
+build/
+dist/
+*.zip
+*.joblib
+*.tar.gz
