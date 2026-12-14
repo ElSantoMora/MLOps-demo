@@ -33,7 +33,9 @@ def severity(found):
 
 
 def build_incident(summary, detected_at):
-    """Devuelve el incidente o None si no hay nada que reportar (S0)."""
+    """Devuelve el incidente o None si no hay nada que reportar (S0, o runs del backfill)."""
+    if summary.get("mode") == "backfill":
+        return None
     found = findings(summary)
     if not found:
         return None

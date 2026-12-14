@@ -46,7 +46,7 @@ Hay 14 días normales (42,465 eventos) como historia y seis escenarios, cada uno
 | S0 | Día normal | Ninguna | Nadie | Sin incidente |
 | S1 | Carga incompleta | Llega 40% de las filas | `RowCount` | Incidente |
 | S2 | Booking sin vuelo | 30% sin `flight_id` | `Completeness` | Incidente |
-| S3 | Moneda equivocada | `total_price` x18 en 30% | `Mean` de `total_price` | Incidente |
+| S3 | Moneda equivocada | `total_price` x18 en 30% | Rule `Mean` de `total_price` (rango fijo) | Incidente |
 | S4 | Asientos no disponibles | Pico en JFK-LAX, 13:00 a 17:00 | Modelo | Incidente |
 | S5 | Búsquedas sin resultados | Pico de 09:00 a 12:00 | Modelo | Incidente |
 
@@ -56,7 +56,8 @@ Hay 14 días normales (42,465 eventos) como historia y seis escenarios, cada uno
 
 **Glue Data Quality** corre dentro del Glue ETL job:
 
-- Rules: `IsComplete "event_id"`, `IsUnique "event_id"`, `Completeness "flight_id" > 0.95` solo en eventos `booking.*`.
+- Rules: `IsComplete "event_id"`, `IsUnique "event_id"`, completitud de `flight_id` > 0.95 solo en eventos `booking.*` (como `CustomSQL`) y `Mean "total_price" between 100 and 1000`.
+- Anomaly Detection solo con `DetectAnomalies "RowCount"`. Revisión del 13 de diciembre: la completitud global de `flight_id` y la media de `total_price` de S0 quedan fuera del rango de la historia (falso positivo) y en S4 la completitud sube por el pico de bookings, así que esas dos no se usan con `DetectAnomalies`.
 - Analyzers: `RowCount`, `Completeness "flight_id"`, `Mean "total_price"`.
 - Anomaly Detection activado. Probar el modo FIXED, porque los datos sintéticos no tienen tendencia.
 - Requiere al menos 3 data points ([AWS](https://docs.aws.amazon.com/glue/latest/dg/data-quality-anomaly-detection.html)); usamos 14.
