@@ -69,10 +69,10 @@ Hay 14 días normales (42,465 eventos) como historia y seis escenarios, cada uno
 - Umbral: percentil 2 del score de entrenamiento. Solo hay incidente con 2 o más horas seguidas marcadas.
 - Entrenamiento en un SageMaker training job con los 14 días normales.
 - El modelo se registra en Model Registry con sus métricas; el Glue job usa la última versión `Approved`.
-- Scoring en batch dentro del Glue job, sin endpoint. Usar la misma versión de scikit-learn al entrenar y al hacer scoring.
+- Scoring en batch dentro del Glue job, sin endpoint. Usar la misma versión de scikit-learn al entrenar y al hacer scoring: 1.4.2 (contenedor de SageMaker `1.4-2` y Glue 5.1 con `--additional-python-modules`).
 - Cada ventana marcada lleva un score y la feature que más se desvía.
 
-Prueba local (scikit-learn 1.9.1): marca las horas de S4 y S5 y no genera incidente en S0 a S3. La configuración se ajustó contra estos mismos escenarios; con datos reales hay que recalibrar.
+Prueba local (scikit-learn 1.9.1, repetida el 13 de diciembre con 1.4.2 y seeds 42, 1, 2 y 3 con el mismo resultado): marca las horas de S4 y S5 y no genera incidente en S0 a S3. La configuración se ajustó contra estos mismos escenarios; con datos reales hay que recalibrar.
 
 Retraining automático y monitoreo de drift quedan como siguiente fase.
 
@@ -101,7 +101,7 @@ La Lambda siempre guarda el JSON en `s3://<bucket>/incidents/`. Si existe `SOBA_
 }
 ```
 
-- `severity` la calcula la Lambda con reglas fijas, no el LLM: `high` si falla una rule, `medium` si solo hay anomalías.
+- `severity` la calcula la Lambda con reglas fijas, no el LLM: `high` si falla una rule estática (y el batch va a `quarantine/`), `medium` si solo hay anomalías (`DetectAnomalies` o modelo). Por eso S1 sale `medium`.
 - `correlation_id` sirve para no duplicar tickets y para rastrear logs en Elasticsearch.
 - La muestra lleva máximo 5 registros.
 
@@ -117,14 +117,14 @@ Ambiente confirmado el 12 de diciembre: AI cloud sandbox de Pluralsight. Pasaron
 | SageMaker | Solo AI sandbox: 3 horas por sesión, 3 training jobs, sin GPU ([AI sandboxes](https://help.pluralsight.com/hc/en-us/articles/24564569570580-AI-sandboxes)) |
 | Acceso al AI sandbox | Plan Skills Enterprise o AI + Data |
 
-Los límites de Glue de la tabla son los publicados para el sandbox estándar; no hay cifras para el AI sandbox. La prueba usó el contenedor scikit-learn 1.2-1 y \`ml.m5.large\`. Falta probar Anomaly Detection.
+Los límites de Glue de la tabla son los publicados para el sandbox estándar; no hay cifras para el AI sandbox. La prueba usó el contenedor scikit-learn 1.2-1 y `ml.m5.large`. Falta probar Anomaly Detection: la documentación de AWS no dice en qué versiones de Glue funciona en ETL, así que es lo primero que se prueba en Glue 5.1.
 
-**IaC:** CloudFormation, sin state que administrar. CDK se descarta porque su bootstrap crea roles adicionales.
+**IaC:** Terraform (decidido el 13 de diciembre, en lugar de CloudFormation), con state local en `infra/` porque el sandbox es efímero. CDK se descarta porque su bootstrap crea roles adicionales.
 
-- `deploy.sh`: crea el stack y sube scripts.
+- `deploy.sh`: `terraform apply` y sube scripts.
 - `backfill.sh`: genera los 14 días, entrena, registra el modelo y construye la historia de Data Quality.
 - `run_scenario.sh S1`: ejecuta un escenario.
-- `destroy.sh`: vacía el bucket y borra todo, incluidos los model packages.
+- `destroy.sh`: borra los model packages (los crea el entrenamiento, no Terraform) y luego corre `terraform destroy`; el bucket usa `force_destroy`.
 
 Al borrar el sandbox se pierden la historia y el modelo, por eso `backfill.sh` es obligatorio. Un run de prueba tardó 154 s con 2 DPU. A ese ritmo, 20 runs (14 de historia y 6 escenarios) suman unas 1.7 DPU-hours y los 14 del backfill unos 36 minutos, dentro de la sesión de 3 horas.
 
@@ -162,7 +162,7 @@ La primera etapa está lista cuando:
 
 1. Leer este documento completo y proponer un plan antes de escribir código.
 2. Verificar en la documentación vigente de AWS la configuración de Anomaly Detection en Glue ETL y las versiones de Glue y scikit-learn.
-3. Usar Python y CloudFormation, con region y nombres como parámetros. Usar scikit-learn 1.2.1 en el training job (contenedor 1.2-1) y en Glue.
+3. Usar Python y Terraform, con region y nombres como variables. Usar scikit-learn 1.4.2 en el training job (contenedor 1.4-2) y en Glue 5.1.
 4. Estructura del repo: `infra/`, `data_generator/`, `glue/`, `ml/`, `lambda/`, `scripts/`, `tests/`, `docs/`.
 5. El generador ya está en `data_generator/` (`generate.py` y `check_detection.py`); agregar tests. Los CSV de `data_generator/data/` no se versionan: se crean con `python3 generate.py` desde esa carpeta. Después: infraestructura, Glue job, modelo, Lambda, scripts.
 6. El Glue job valida, hace scoring, escribe en Iceberg y deja un resumen JSON en `results/`. Si falla una rule, el batch va a `quarantine/`.

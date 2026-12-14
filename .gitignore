@@ -20,3 +20,10 @@ dist/
 *.zip
 *.joblib
 *.tar.gz
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+.terraform.lock.hcl.bak

@@ -1,31 +1,23 @@
 #!/usr/bin/env python3
-"""Prueba local del modelo (requiere pandas y scikit-learn). Uso: python3 check_detection.py data"""
+"""Prueba local del modelo con el mismo código que usan SageMaker y Glue (ml/features.py).
+Requiere pandas y scikit-learn (ver requirements-dev.txt). Uso: python3 check_detection.py data"""
 import glob, sys
-import numpy as np
+from pathlib import Path
+
 import pandas as pd
-from sklearn.ensemble import IsolationForest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "ml"))
+import features as F  # noqa: E402
 
-def windows(path):
-    d = pd.read_csv(path, dtype=str)
-    d["h"] = pd.to_datetime(d.timestamp, format="%m/%d/%Y, %I:%M:%S %p").dt.floor("h")
-    c = pd.crosstab(d.h, d["event.type"])
-    pay, un = c["booking.payment_initiated"], c.get("booking.seats_unavailable", 0 * c.iloc[:, 0])
-    zero = d[d.results_count == "0.00"].groupby("h").size().reindex(c.index, fill_value=0)
-    return pd.DataFrame({"unav_count": un, "unav_rate": un / (pay + 5),
-                         "zero_rate": zero / (c["flight.searched"] + 5)})
-
-
-def incident_hours(flags):
-    """Solo cuentan 2 o mas horas seguidas."""
-    hours = [h.hour for h in flags]
-    return [h for h in hours if h - 1 in hours or h + 1 in hours]
-
-
-root = sys.argv[1]
-train = pd.concat([windows(p) for p in sorted(glob.glob(root + "/baseline/*.csv"))])
-model = IsolationForest(n_estimators=300, random_state=0).fit(train)
-threshold = np.quantile(model.score_samples(train), 0.02)
+root = sys.argv[1] if len(sys.argv) > 1 else "data"
+baseline = sorted(glob.glob(root + "/baseline/*.csv"))
+train = pd.concat([F.hourly_features(F.normalize(pd.read_csv(p, dtype=str))) for p in baseline])
+bundle = F.train(train)
+print(f"scikit-learn {bundle['sklearn_version']}, {len(train)} ventanas, umbral {bundle['threshold']:.4f}")
 for p in sorted(glob.glob(root + "/scenarios/*.csv")):
-    w = windows(p)
-    print(p.split("/")[-1], incident_hours(w.index[model.score_samples(w) < threshold]) or "sin incidente")
+    finding = F.model_finding(F.normalize(pd.read_csv(p, dtype=str)), bundle)
+    name = Path(p).name
+    if finding is None:
+        print(name, "sin incidente")
+    else:
+        print(name, finding["anomalous_windows"], finding["reason"], finding["top_route"])
