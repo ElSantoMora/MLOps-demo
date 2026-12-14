@@ -217,7 +217,8 @@ class Demo:
             f"{[r['rule'] for r in summary['rules'] if r['outcome'] == 'Failed'] or 'ninguna'}; "
             f"modelo: {summary['model']['anomalous_windows'] if summary['model'] else 'sin hallazgo'}")
         key = f"incidents/{cid}.json"
-        for _ in range(12):  # la Lambda corre al recibir el evento de EventBridge
+        # La Lambda corre al recibir el evento de EventBridge; en S4 tardó ~65 s después del SUCCEEDED.
+        for _ in range(36):  # hasta 3 minutos
             try:
                 body = self.s3.get_object(Bucket=self.bucket, Key=key)["Body"].read()
                 say(f"incidente en s3://{self.bucket}/{key}")
@@ -225,7 +226,7 @@ class Demo:
                 return
             except self.s3.exceptions.NoSuchKey:
                 time.sleep(5)
-        say("sin incidente (esperado en S0); revisa los logs de la Lambda si esperabas uno")
+        say("sin incidente después de 3 minutos (esperado en S0); revisa los logs de la Lambda si esperabas uno")
 
 
 def main():
