@@ -1,6 +1,6 @@
 # MLOps-demo: detección de anomalías en AWS
 
-POC que detecta anomalías en datos ficticios de una aerolínea y genera un incidente estructurado (JSON) para que un agente LLM (SOBA) abra el ticket. El diseño completo, las decisiones y el calendario están en [docs/plan.md](docs/plan.md).
+POC que detecta anomalías en datos ficticios de una aerolínea y genera un incidente estructurado (JSON) para que un agente LLM (SOBA) abra el ticket. El diseño completo, las decisiones y el calendario están en [docs/plan.md](docs/plan.md). El paso a paso para presentarla está en [docs/guion_demo.md](docs/guion_demo.md).
 
 **Mensaje para el cliente:** las *rules* de Data Quality detectan si el batch llegó mal (por ejemplo, incompleto); el *modelo* detecta comportamientos raros que pasan todas las rules (por ejemplo, un pico de asientos no disponibles en una ruta).
 
