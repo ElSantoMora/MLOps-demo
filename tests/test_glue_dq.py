@@ -6,7 +6,7 @@ def test_ruleset_has_rules_and_analyzers():
     assert rs.startswith("Rules = [") and "Analyzers = [" in rs
     for r in dq.STATIC_RULES + dq.ANOMALY_RULES + dq.ANALYZERS:
         assert r in rs
-    assert "where event_type like 'booking.%'" in rs
+    assert 'Mean "booking_flight_id_complete" > 0.95' in rs and "CustomSQL" not in rs
 
 
 def test_rule_kinds():

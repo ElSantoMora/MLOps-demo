@@ -9,8 +9,9 @@ DQ_CONTEXT = "booking_events_dq"  # fijo entre runs: la historia de Anomaly Dete
 STATIC_RULES = [
     'IsComplete "event_id"',
     'IsUnique "event_id"',
-    ('CustomSQL "select avg(case when flight_id is null or flight_id = \'\' then 0.0 else 1.0 end) '
-     'from primary where event_type like \'booking.%\'" > 0.95'),
+    # Completitud de flight_id solo en booking.*: el Glue job agrega esta columna (1.0/0.0 en bookings,
+    # null en el resto) y Mean ignora los null. CustomSQL no lo acepta Glue 5.1 ("Rule Type: CustomSQL is not valid").
+    'Mean "booking_flight_id_complete" > 0.95',
     # Rango fijo y no DetectAnomalies: en los datos la media de un día normal (S0) cae fuera del rango
     # de la historia, y daría un falso positivo. S3 (x18) queda muy por encima.
     'Mean "total_price_num" between 100 and 1000',

@@ -50,3 +50,14 @@ def test_deterministic(tmp_path, data_dir):
     subprocess.run([sys.executable, str(ROOT / "data_generator" / "generate.py"), "--out", str(tmp_path)], check=True)
     for p in (data_dir / "scenarios").glob("*.csv"):
         assert (tmp_path / "scenarios" / p.name).read_bytes() == p.read_bytes()
+
+
+def test_s4_passes_data_quality_metrics(data_dir, read):
+    """S4 solo debe detectarlo el modelo: completitud y media de precio dentro de la historia (|z| < 2)."""
+    def stats(d):
+        return d["flight_id"].ne("").mean(), pd.to_numeric(d["total_price"].replace("", None)).mean()
+    base = pd.DataFrame([stats(pd.read_csv(p, dtype=str, keep_default_na=False))
+                         for p in sorted((data_dir / "baseline").glob("*.csv"))])
+    s4 = stats(read("S4"))
+    for i in range(2):
+        assert abs((s4[i] - base[i].mean()) / base[i].std()) < 2

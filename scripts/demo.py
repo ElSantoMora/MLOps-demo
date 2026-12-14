@@ -2,9 +2,10 @@
 """Orquestación de la demo con boto3. La usan los .sh de esta carpeta; también se puede llamar directo.
 
   python scripts/demo.py upload-data        genera los CSV si faltan y los sube a raw/
-  python scripts/demo.py backfill [--local-train]
+  python scripts/demo.py backfill [--local-train | --training-job NOMBRE]
                                             14 runs del Glue job (historia de DQ) + entrenamiento + registro
-  python scripts/demo.py train [--local]    solo entrenar y registrar (SageMaker, o local como plan B)
+  python scripts/demo.py train [--local | --job NOMBRE]
+                                            solo entrenar y registrar (SageMaker, local, o un job existente)
   python scripts/demo.py scenario S4        corre un escenario y muestra el incidente
   python scripts/demo.py purge-models       borra los model packages (antes de terraform destroy)
 
@@ -72,8 +73,15 @@ class Demo:
     # ---------- Glue ----------
     def run_glue(self, key, batch_date, scenario, mode):
         job = self.out["glue_job_name"]
-        run_id = self.glue.start_job_run(JobName=job, Arguments={
-            "--INPUT_KEY": key, "--BATCH_DATE": batch_date, "--SCENARIO": scenario, "--MODE": mode})["JobRunId"]
+        args = {"--INPUT_KEY": key, "--BATCH_DATE": batch_date, "--SCENARIO": scenario, "--MODE": mode}
+        for attempt in range(20):  # Glue tarda unos segundos en liberar el run anterior (max_concurrent_runs = 1)
+            try:
+                run_id = self.glue.start_job_run(JobName=job, Arguments=args)["JobRunId"]
+                break
+            except self.glue.exceptions.ConcurrentRunsExceededException:
+                time.sleep(15)
+        else:
+            sys.exit("Glue sigue reportando otro run activo después de 5 minutos")
         t0 = time.time()
         say(f"Glue {scenario} {batch_date} ({mode}) -> {run_id}")
         while True:
@@ -86,6 +94,16 @@ class Demo:
         if state != "SUCCEEDED":
             sys.exit(f"el Glue job terminó en {state}: {run.get('ErrorMessage', '')}")
         return run_id
+
+    def succeeded_inputs(self, mode):
+        """INPUT_KEY de los runs SUCCEEDED en ese modo, para no repetir días del backfill."""
+        done = set()
+        for page in self.glue.get_paginator("get_job_runs").paginate(JobName=self.out["glue_job_name"]):
+            for r in page["JobRuns"]:
+                a = r.get("Arguments", {})
+                if r["JobRunState"] == "SUCCEEDED" and a.get("--MODE") == mode:
+                    done.add(a.get("--INPUT_KEY"))
+        return done
 
     def summary(self, run_id):
         return json.loads(self.s3.get_object(Bucket=self.bucket, Key=f"results/{run_id}.json")["Body"].read())
@@ -171,12 +189,17 @@ class Demo:
         say(f"{len(arns)} model packages borrados de {group}")
 
     # ---------- flujos ----------
-    def backfill(self, local_train=False):
+    def backfill(self, local_train=False, training_job=None):
         self.upload_data()
-        training = None if local_train else self.start_training()  # corre en paralelo con el backfill
+        # El entrenamiento corre en paralelo; training_job reusa uno ya lanzado (el sandbox permite solo 3).
+        training = training_job or (None if local_train else self.start_training())
         days = sorted((DATA / "baseline").glob("*.csv"))
+        done = self.succeeded_inputs("backfill")
         for i, p in enumerate(days, 1):
             date = re.search(r"\d{4}-\d{2}-\d{2}", p.name).group()
+            if f"raw/baseline/{p.name}" in done:  # cada día cuenta una sola vez en la historia de DQ
+                say(f"backfill {i}/{len(days)}: {date} ya está, se salta")
+                continue
             say(f"backfill {i}/{len(days)}")
             self.run_glue(f"raw/baseline/{p.name}", date, "BASELINE", "backfill")
         self.finish_training(training) if training else self.train_local()
@@ -209,8 +232,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("upload-data")
-    sub.add_parser("backfill").add_argument("--local-train", action="store_true")
-    sub.add_parser("train").add_argument("--local", action="store_true")
+    bf = sub.add_parser("backfill")
+    bf.add_argument("--local-train", action="store_true")
+    bf.add_argument("--training-job", help="reusar un training job ya lanzado en vez de crear otro")
+    tr = sub.add_parser("train")
+    tr.add_argument("--local", action="store_true")
+    tr.add_argument("--job", help="registrar un training job existente sin lanzar otro")
     sub.add_parser("scenario").add_argument("id", choices=[f"S{i}" for i in range(6)])
     sub.add_parser("purge-models")
     a = ap.parse_args()
@@ -218,9 +245,12 @@ def main():
     if a.cmd == "upload-data":
         d.upload_data()
     elif a.cmd == "backfill":
-        d.backfill(a.local_train)
+        d.backfill(a.local_train, a.training_job)
     elif a.cmd == "train":
-        d.train_local() if a.local else d.finish_training(d.start_training())
+        if a.local:
+            d.train_local()
+        else:
+            d.finish_training(a.job or d.start_training())
     elif a.cmd == "scenario":
         d.scenario(a.id)
     elif a.cmd == "purge-models":

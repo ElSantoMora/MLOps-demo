@@ -74,7 +74,9 @@ def build(day, rng, target, scenario=None):
             n = rng.randrange(10000)
             d.emit(t + timedelta(seconds=2), "auth.login_success", user_id=f"user{n:05d}",
                    email=f"user{n}@example.com")
-        if not found or rng.random() > (0.55 if spike else 0.22):
+        # El pico no cambia la conversión a booking: así S4 no mueve la completitud ni la media de precio
+        # y solo lo detecta el modelo (ajuste del 13 de diciembre).
+        if not found or rng.random() > 0.22:
             continue
         fid = flight_id(route, dep)
         where = dict(origin=f"{CITY[o]} ({o})", destination=f"{CITY[dest]} ({dest})", flight_id=fid)

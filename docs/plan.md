@@ -47,7 +47,7 @@ Hay 14 días normales (42,465 eventos) como historia y seis escenarios, cada uno
 | S1 | Carga incompleta | Llega 40% de las filas | `RowCount` | Incidente |
 | S2 | Booking sin vuelo | 30% sin `flight_id` | `Completeness` | Incidente |
 | S3 | Moneda equivocada | `total_price` x18 en 30% | Rule `Mean` de `total_price` (rango fijo) | Incidente |
-| S4 | Asientos no disponibles | Pico en JFK-LAX, 13:00 a 17:00 | Modelo | Incidente |
+| S4 | Asientos no disponibles | Pico en JFK-LAX, 13:00 a 17:00 (sin cambiar la conversión a booking) | Modelo | Incidente |
 | S5 | Búsquedas sin resultados | Pico de 09:00 a 12:00 | Modelo | Incidente |
 
 `scenarios.csv` guarda las horas anómalas (ground truth). El CSV original (286 eventos) solo sirve como referencia de formato: es muy chico para entrenar.
@@ -56,7 +56,8 @@ Hay 14 días normales (42,465 eventos) como historia y seis escenarios, cada uno
 
 **Glue Data Quality** corre dentro del Glue ETL job:
 
-- Rules: `IsComplete "event_id"`, `IsUnique "event_id"`, completitud de `flight_id` > 0.95 solo en eventos `booking.*` (como `CustomSQL`) y `Mean "total_price" between 100 and 1000`.
+- Rules: `IsComplete "event_id"`, `IsUnique "event_id"`, completitud de `flight_id` > 0.95 solo en eventos `booking.*` (columna derivada `booking_flight_id_complete` con `Mean`; Glue 5.1 rechazó `CustomSQL`) y `Mean "total_price" between 100 and 1000`.
+- Resultados publicados en Glue (API `list-data-quality-results`, contexto `booking_events_dq`) y como métricas en CloudWatch. No aparecen en la pestaña de la tabla del catálogo porque el job lee el CSV de S3.
 - Anomaly Detection solo con `DetectAnomalies "RowCount"`. Revisión del 13 de diciembre: la completitud global de `flight_id` y la media de `total_price` de S0 quedan fuera del rango de la historia (falso positivo) y en S4 la completitud sube por el pico de bookings, así que esas dos no se usan con `DetectAnomalies`.
 - Analyzers: `RowCount`, `Completeness "flight_id"`, `Mean "total_price"`.
 - Anomaly Detection activado. Probar el modo FIXED, porque los datos sintéticos no tienen tendencia.

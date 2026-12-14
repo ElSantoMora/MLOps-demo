@@ -30,10 +30,20 @@ from pyspark.sql import functions as Fn
 import dq
 import features
 
-ARGS = getResolvedOptions(sys.argv, ["JOB_NAME", "JOB_RUN_ID", "BUCKET", "DATASET", "DATABASE",
+def job_run_id(argv):
+    """--JOB_RUN_ID lo reserva Glue: no se puede pedir en getResolvedOptions, se lee de sys.argv."""
+    for i, a in enumerate(argv):
+        if a == "--JOB_RUN_ID" and i + 1 < len(argv):
+            return argv[i + 1]
+        if a.startswith("--JOB_RUN_ID="):
+            return a.split("=", 1)[1]
+    raise SystemExit("Glue no pasó --JOB_RUN_ID")
+
+
+ARGS = getResolvedOptions(sys.argv, ["JOB_NAME", "BUCKET", "DATASET", "DATABASE",
                                      "MODEL_PACKAGE_GROUP", "INPUT_KEY", "BATCH_DATE", "SCENARIO", "MODE"])
 BUCKET, DATASET, DATABASE = ARGS["BUCKET"], ARGS["DATASET"], ARGS["DATABASE"]
-RUN_ID, MODE = ARGS["JOB_RUN_ID"], ARGS["MODE"]
+RUN_ID, MODE = job_run_id(sys.argv), ARGS["MODE"]
 CID = dq.correlation_id(DATASET, ARGS["BATCH_DATE"], ARGS["SCENARIO"], RUN_ID)
 TABLE = f"glue_catalog.{DATABASE}.{DATASET}"
 
@@ -61,7 +71,11 @@ s3 = boto3.client("s3")
 def read_batch():
     df = spark.read.option("header", True).csv(f"s3://{BUCKET}/{ARGS['INPUT_KEY']}")
     df = df.toDF(*[c.replace(".", "_") for c in df.columns])
+    booking = Fn.col("event_type").startswith("booking.")
+    has_flight = Fn.col("flight_id").isNotNull() & (Fn.trim(Fn.col("flight_id")) != "")
     return (df.withColumn("total_price_num", Fn.col("total_price").cast("double"))
+              .withColumn("booking_flight_id_complete",
+                          Fn.when(booking, Fn.when(has_flight, 1.0).otherwise(0.0)))
               .withColumn("batch_date", Fn.lit(ARGS["BATCH_DATE"]))
               .withColumn("scenario", Fn.lit(ARGS["SCENARIO"]))
               .withColumn("job_run_id", Fn.lit(RUN_ID))
@@ -73,7 +87,7 @@ def run_dq(df):
     results = EvaluateDataQuality().process_rows(
         frame=frame, ruleset=dq.ruleset(),
         publishing_options={"dataQualityEvaluationContext": dq.DQ_CONTEXT,
-                            "enableDataQualityCloudWatchMetrics": False,
+                            "enableDataQualityCloudWatchMetrics": True,
                             "enableDataQualityResultsPublishing": True},
         additional_options=dq.DQ_OPTIONS)
     outcomes = SelectFromCollection.apply(dfc=results, key="ruleOutcomes").toDF()
