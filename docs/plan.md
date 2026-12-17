@@ -155,6 +155,17 @@ Los límites de Glue de la tabla son los publicados para el sandbox estándar; n
 
 Al borrar el sandbox se pierden la historia y el modelo, por eso `backfill.sh` es obligatorio. Un run de prueba tardó 154 s con 2 DPU. A ese ritmo, 20 runs (14 de historia y 6 escenarios) suman unas 1.7 DPU-hours y los 14 del backfill unos 36 minutos, dentro de la sesión de 3 horas.
 
+### Cuenta permanente `poc-airlines` (17 de diciembre)
+
+Motivo: nos dieron una cuenta permanente (158711196925) para la POC, así que la historia de Data Quality y el modelo ya no se pierden cada 3 horas. El sandbox queda como plan B.
+
+- **Región `us-east-1`**, aunque el perfil trae `us-east-2`: los demás recursos de la cuenta están en `us-east-1` y la imagen de scikit-learn de SageMaker ya está probada ahí.
+- **Terraform con workspace `poc-airlines`** y `infra/env/poc-airlines.tfvars`. El state queda en `infra/terraform.tfstate.d/poc-airlines/` (local, no versionado); el workspace `default` sigue siendo el sandbox. Pendiente: mover el state de la cuenta permanente a un bucket S3.
+- **Cuenta compartida:** hay buckets y Lambdas de otros proyectos; todo lo nuestro lleva el prefijo `mlops-demo`.
+- **Bloqueo de IAM:** el permission set `data-management` permite S3, Glue, SageMaker, Lambda, EventBridge y CloudWatch, pero solo lectura en IAM. Terraform no puede crear los 3 roles y, sin `iam:PassRole`, no se puede asignar un rol al Glue job, a la Lambda ni al training job. Se pidió al administrador la política de `infra/permisos_despliegue.json` (roles `mlops-demo-*` y `PassRole` solo hacia Glue, Lambda y SageMaker).
+- **Desplegado sin IAM:** bucket, código del Glue job, base del catálogo, Model Package Group y log group de la Lambda; datos subidos a `raw/`. Faltan los 3 roles, el Glue job, la Lambda, la regla de EventBridge y el entrenamiento.
+- **Credenciales:** el perfil tiene llaves temporales copiadas del portal de SSO (caducan); para renovarlas sin copiar a mano, configurar `aws configure sso`.
+
 ## Plan y criterios de aceptación
 
 | Cuándo | Trabajo |

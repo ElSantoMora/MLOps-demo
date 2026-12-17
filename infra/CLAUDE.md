@@ -14,3 +14,9 @@ Terraform de toda la POC. State **local** a propósito (`terraform.tfstate`, no 
 - La tabla Iceberg la crea el Glue job, no Terraform. Los model packages los crea `demo.py`: `scripts/destroy.sh` los borra antes de `terraform destroy` (si no, falla el borrado del grupo).
 - Si el sandbox expiró, el state apunta a recursos que ya no existen: borrar `terraform.tfstate*` y volver a `deploy.sh`.
 - `.terraform.lock.hcl` sí se versiona.
+
+## Cuenta permanente `poc-airlines`
+
+- Workspace `poc-airlines` + `env/poc-airlines.tfvars`; el workspace `default` es el sandbox. Antes de cualquier comando: `terraform -chdir=infra workspace show`.
+- Plan: `terraform -chdir=infra plan -var-file=env/poc-airlines.tfvars -out=build/poc.tfplan`. Los scripts necesitan `export AWS_PROFILE=poc-airlines`.
+- El permission set no tiene IAM de escritura ni `iam:PassRole`: hasta que el admin aplique `permisos_despliegue.json`, solo se pueden crear recursos sin rol (bucket, objetos, catálogo, model package group, log group).
