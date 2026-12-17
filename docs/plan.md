@@ -164,6 +164,7 @@ Motivo: nos dieron una cuenta permanente (158711196925) para la POC, así que la
 - **Cuenta compartida:** hay buckets y Lambdas de otros proyectos; todo lo nuestro lleva el prefijo `mlops-demo`.
 - **Bloqueo de IAM:** el permission set `data-management` permite S3, Glue, SageMaker, Lambda, EventBridge y CloudWatch, pero solo lectura en IAM. Terraform no puede crear los 3 roles y, sin `iam:PassRole`, no se puede asignar un rol al Glue job, a la Lambda ni al training job. Se pidió al administrador la política de `infra/permisos_despliegue.json` (roles `mlops-demo-*` y `PassRole` solo hacia Glue, Lambda y SageMaker).
 - **Desplegado sin IAM:** bucket, código del Glue job, base del catálogo, Model Package Group y log group de la Lambda; datos subidos a `raw/`. Faltan los 3 roles, el Glue job, la Lambda, la regla de EventBridge y el entrenamiento.
+- **IAM resuelto el 17 de diciembre:** el administrador agregó la política administrada `IAMFullAccess` al permission set (más amplia que la pedida). Sin reiniciar la sesión, el `apply` creó los 12 recursos restantes; la infraestructura está completa (21 recursos). Studio no está disponible en la cuenta: el modelo se muestra desde el training job y con `aws sagemaker list-model-packages`.
 - **Credenciales:** el perfil tiene llaves temporales copiadas del portal de SSO (caducan); para renovarlas sin copiar a mano, configurar `aws configure sso`.
 
 ## Plan y criterios de aceptación
