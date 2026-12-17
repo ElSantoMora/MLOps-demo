@@ -25,7 +25,9 @@ def checkin_rule_values(d):
 
 def test_files_and_schema(data_dir, read):
     assert len(list((data_dir / "baseline").glob("*.csv"))) == 14
-    assert sorted(p.name[:2] for p in (data_dir / "scenarios").glob("*.csv")) == [f"S{i}" for i in range(9)]
+    names = sorted(p.stem for p in (data_dir / "scenarios").glob("*.csv"))
+    dates = ["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17"]
+    assert names == sorted(f"S{i}_{d}" for i in range(9) for d in dates)
     assert len(COLS) == 28
     assert list(read("S0").columns) == list(COLS)
 
@@ -116,3 +118,9 @@ def test_s7_missing_passes_only_app_afternoon(read):
     missing = done[~key[done.index].isin(passes)]
     assert len(missing) > 50
     assert (missing["checkin.channel"] == "app").all() and hour(d)[missing.index].between(15, 18).all()
+
+
+def test_scenario_sets_differ_but_keep_the_first(data_dir):
+    a = (data_dir / "scenarios" / "S4_2026-12-14.csv").read_bytes()
+    b = (data_dir / "scenarios" / "S4_2026-12-15.csv").read_bytes()
+    assert a != b  # otra fecha y otra semilla: datos distintos

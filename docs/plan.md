@@ -64,6 +64,11 @@ Motivo: el equipo pidió demostrar una falla que todo el mundo entienda ("sin ch
 | S7 | Pase de abordar no emitido | En la app, el check-in se completa pero no se emite el pase, 15:00 a 19:00 | Modelo (detector de check-in) | Incidente `medium` |
 | S8 | Pases sin check-in | 4% de los pasajeros recibe pase sin check-in completado | Rule `checkin_bp_has_checkin` | Incidente `high` + cuarentena |
 
+**Juegos de escenarios para varias sesiones (17 de diciembre).** La cuenta permanente no se borra, así que cada escenario corrido queda en la historia. Se generan 4 juegos de S0 a S8 (2026-12-14 a 2026-12-17): mismas fallas, otra semilla y otra fecha, para que cada sesión de pruebas sea "un día nuevo" y no se mezcle en la tabla Iceberg. En los juegos extra el volumen de reservas se ajusta al promedio de la historia (8,767 filas), porque el check-in de algunas fechas dejaba `RowCount` 2-3 desviaciones abajo. Validación local: los 4 juegos dan el mismo resultado (S7 del 12-17 suma la hora 19).
+
+- Solo S1 depende de la historia (`DetectAnomalies`); S2, S3 y S8 usan umbrales fijos y S4 a S7 un modelo que no cambia al correr escenarios.
+- **Feedback a Data Quality:** cuando falla `DetectAnomalies`, `demo.py scenario` marca el perfil del run con `EXCLUDE` (`put_data_quality_profile_annotation`), para que la anomalía no entre a la historia y S1 se pueda repetir con otra fecha. Comprobado el 17 de diciembre con S1 del 2026-12-14: las 9 estadísticas del perfil quedaron con `InclusionAnnotation = EXCLUDE`.
+
 `scenarios.csv` guarda las horas anómalas (ground truth). El CSV original (286 eventos) solo sirve como referencia de formato: es muy chico para entrenar.
 
 ## Data Quality y modelo
@@ -167,6 +172,22 @@ Motivo: nos dieron una cuenta permanente (158711196925) para la POC, así que la
 - **IAM resuelto el 17 de diciembre:** el administrador agregó la política administrada `IAMFullAccess` al permission set (más amplia que la pedida). Sin reiniciar la sesión, el `apply` creó los 12 recursos restantes; la infraestructura está completa (21 recursos). Studio no está disponible en la cuenta: el modelo se muestra desde el training job y con `aws sagemaker list-model-packages`.
 - **Credenciales:** el perfil tiene llaves temporales copiadas del portal de SSO (caducan); para renovarlas sin copiar a mano, configurar `aws configure sso`.
 
+### Resultados en la cuenta permanente (17 de diciembre)
+
+Backfill: 14 runs `SUCCEEDED` (92 a 244 s cada uno), training job con las mismas métricas que en local (umbral de reservas −0.7142, de check-in −0.6889, 339 ventanas) y modelo v1 `Approved`. Juego 2026-12-14:
+
+| ID | Reglas fallidas | Modelo | Incidente |
+| --- | --- | --- | --- |
+| S0 | Ninguna | Sin hallazgo | Ninguno |
+| S1 | `DetectAnomalies "RowCount"` (3,500 contra límite inferior de 8,525) | Sin hallazgo | `medium` |
+| S2 | `Mean "booking_flight_id_complete" > 0.95` | Sin hallazgo | `high` + cuarentena |
+| S3 | `Mean "total_price_num" between 100 and 1000` | Sin hallazgo | `high` + cuarentena |
+| S4 | Ninguna | `booking`, 13-16, JFK-LAX, score −0.7861 | `medium` |
+| S5 | Ninguna | `booking`, 9-11, `zero_rate` | `medium` |
+| S6 | Ninguna | `checkin`, 10-13, `DOC_VALIDATION`, MEX, 91 pasajeros, 7 vuelos | `medium` |
+| S7 | Ninguna | `checkin`, 15-18, canal app, 127 pasajeros, 13 vuelos | `medium` |
+| S8 | `Mean "checkin_bp_has_checkin" > 0.99` | Sin hallazgo | `high` + cuarentena |
+
 ## Plan y criterios de aceptación
 
 | Cuándo | Trabajo |
@@ -181,10 +202,10 @@ Motivo: nos dieron una cuenta permanente (158711196925) para la POC, así que la
 La primera etapa está lista cuando:
 
 - [ ] `deploy.sh` y `backfill.sh` levantan todo desde cero
-- [ ] S0 no genera incidente
-- [ ] S1 a S8 generan cada uno un JSON válido en `incidents/`
-- [ ] El modelo marca las horas 13 a 16 en S4, 9 a 11 en S5, 10 a 13 en S6 y 15 a 18 en S7
-- [ ] S8 sale `high` y en cuarentena por la rule de pases sin check-in
+- [x] S0 no genera incidente
+- [x] S1 a S8 generan cada uno un JSON válido en `incidents/` (17 de diciembre, cuenta permanente)
+- [x] El modelo marca las horas 13 a 16 en S4, 9 a 11 en S5, 10 a 13 en S6 y 15 a 18 en S7
+- [x] S8 sale `high` y en cuarentena por la rule de pases sin check-in
 - [ ] Todos los logs incluyen `correlation_id`
 - [ ] `destroy.sh` no deja recursos activos
 

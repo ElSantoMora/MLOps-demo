@@ -6,7 +6,7 @@ Orquestación de la demo. Los `.sh` (Git Bash, LF) cargan `_common.sh` (perfil `
 | --- | --- | --- |
 | `deploy.sh` | `terraform init` + `apply` (pide "yes") | Sí |
 | `backfill.sh [--training-job N | --local-train]` | Sube datos, 14 runs de Glue en modo backfill, entrena y registra el modelo | Sí (runs, training job, model package) |
-| `run_scenario.sh S0..S8` | Un run en modo scenario y muestra el incidente (espera hasta 3 min) | Sí (un run) |
+| `run_scenario.sh S0..S8 [--date AAAA-MM-DD]` | Un run en modo scenario y muestra el incidente (espera hasta 3 min) | Sí (un run) |
 | `destroy.sh` | Borra model packages y `terraform destroy` (pide "yes") | Borra todo |
 
 `demo.py` también tiene `upload-data`, `train [--local | --job N]` y `purge-models`.

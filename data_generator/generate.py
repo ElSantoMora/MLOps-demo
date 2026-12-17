@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Datos sinteticos con el esquema de los bizevents de sftk-airlines.
-Uso: python3 generate.py [--out data] [--seed 42] [--events-per-day 3000] [--days 14]"""
-import argparse, csv, random, string
+Uso: python3 generate.py [--out data] [--seed 42] [--events-per-day 3000] [--days 14] [--scenario-sets 4]"""
+import argparse, csv, random, statistics, string
 from collections import defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -221,6 +221,13 @@ def build(day, rng, target, scenario=None):
     return sorted(rows, key=lambda r: r["_t"], reverse=True)
 
 
+def checkin_count(day):
+    """Eventos de check-in de un día normal (no dependen del escenario ni del rng de reservas)."""
+    d = Day(day, None)
+    checkin_events(d, day, CHECKIN_SEED)
+    return len(d.rows)
+
+
 def write(path, rows):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="") as f:
@@ -235,19 +242,31 @@ def main():
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--events-per-day", type=int, default=3000)
     ap.add_argument("--days", type=int, default=14)
+    # Juegos de escenarios: el primero es el 2026-12-14; cada juego extra es el día siguiente con otra semilla
+    # (mismas fallas, datos distintos), para correr S0-S8 en varias sesiones sin repetir fecha ni datos.
+    ap.add_argument("--scenario-sets", type=int, default=4)
     a = ap.parse_args()
     global CHECKIN_SEED
     CHECKIN_SEED = a.seed
     out, start = Path(a.out), datetime(2026, 11, 30)
+    history_rows = []
     for i in range(a.days):
         day = start + timedelta(days=i)
         rng = random.Random(f"{a.seed}-{i}")
-        write(out / "baseline" / f"events_{day:%Y-%m-%d}.csv",
-              build(day, rng, int(a.events_per_day * rng.uniform(0.95, 1.05))))
-    day = start + timedelta(days=a.days)
-    for s in SCENARIOS:  # cada escenario es una version alterna del mismo dia siguiente
-        rng = random.Random(f"{a.seed}-{s}")
-        write(out / "scenarios" / f"{s}_{day:%Y-%m-%d}.csv", build(day, rng, a.events_per_day, s))
+        rows = build(day, rng, int(a.events_per_day * rng.uniform(0.95, 1.05)))
+        history_rows.append(len(rows))
+        write(out / "baseline" / f"events_{day:%Y-%m-%d}.csv", rows)
+    for k in range(a.scenario_sets):
+        day = start + timedelta(days=a.days + k)
+        target = a.events_per_day
+        if k > 0:
+            # El check-in varía por fecha (pasajeros por vuelo); se ajustan las reservas para que el día tenga
+            # el volumen promedio de la historia y DetectAnomalies "RowCount" no lo marque en S0.
+            target = round(statistics.mean(history_rows) - checkin_count(day))
+        for s in SCENARIOS:  # cada escenario es una version alterna del mismo dia
+            # el primer juego conserva la semilla original: sus archivos no cambian
+            rng = random.Random(f"{a.seed}-{s}" if k == 0 else f"{a.seed}-{s}-{day:%Y-%m-%d}")
+            write(out / "scenarios" / f"{s}_{day:%Y-%m-%d}.csv", build(day, rng, target, s))
     with (out / "scenarios.csv").open("w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["scenario", "description", "detected_by", "anomalous_hours"])

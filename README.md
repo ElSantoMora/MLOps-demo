@@ -50,19 +50,19 @@ flowchart LR
 
 ### Escenarios
 
-Hay 14 días normales (historia) y nueve escenarios del día siguiente (2026-12-14). La demo del lunes 14 usó S0, S1 y S4; S6 a S8 (check-in) se agregaron el 17 de diciembre y aún no se validan en AWS.
+Hay 14 días normales (historia) y nueve escenarios del día siguiente (2026-12-14). La demo del lunes 14 usó S0, S1 y S4. El 17 de diciembre se validaron los nueve (S0 a S8, juego 2026-12-14) en la cuenta permanente; hay tres juegos más (2026-12-15 a 2026-12-17) para las siguientes sesiones (`run_scenario.sh S4 --date 2026-12-15`).
 
 | ID | Inyección | Lo detecta | Resultado validado en AWS |
 | --- | --- | --- | --- |
 | S0 | Ninguna | Nadie | Sin incidente |
-| S1 | El archivo se corta: llegan las primeras horas (~40% de las filas) | `DetectAnomalies "RowCount"` | Incidente `medium` |
-| S2 | 30% de bookings sin `flight_id` | Rule de completitud | (pendiente) `high` + cuarentena |
-| S3 | `total_price` x18 en el 30% | Rule de media de precio | (pendiente) `high` + cuarentena |
+| S1 | El archivo se corta: llegan las primeras horas (~40% de las filas) | `DetectAnomalies "RowCount"` | Incidente `medium` ("RowCount of 3500.0 is lower than the detected lower bound of 8525.0"); el run se excluye de la historia con feedback |
+| S2 | 30% de bookings sin `flight_id` | Rule de completitud | Incidente `high` + cuarentena |
+| S3 | `total_price` x18 en el 30% | Rule de media de precio | Incidente `high` + cuarentena |
 | S4 | Pico de `seats_unavailable` en JFK-LAX, 13:00 a 17:00 | Modelo | Incidente `medium`, horas 13 a 16 |
-| S5 | Pico de búsquedas sin resultados, 09:00 a 12:00 | Modelo | (pendiente) `medium` |
-| S6 | Check-in de vuelos desde MEX falla por `DOC_VALIDATION`, 10:00 a 14:00 | Modelo (detector de check-in) | (pendiente) `medium`, horas 10 a 13 |
-| S7 | La app no emite el pase de abordar, 15:00 a 19:00 | Modelo (detector de check-in) | (pendiente) `medium`, horas 15 a 18 |
-| S8 | 4% de pases de abordar sin check-in completado | Rule `checkin_bp_has_checkin` | (pendiente) `high` + cuarentena |
+| S5 | Pico de búsquedas sin resultados, 09:00 a 12:00 | Modelo | Incidente `medium`, horas 9 a 11 |
+| S6 | Check-in de vuelos desde MEX falla por `DOC_VALIDATION`, 10:00 a 14:00 | Modelo (detector de check-in) | Incidente `medium`, horas 10 a 13; `DOC_VALIDATION`, MEX, 91 pasajeros, 7 vuelos |
+| S7 | La app no emite el pase de abordar, 15:00 a 19:00 | Modelo (detector de check-in) | Incidente `medium`, horas 15 a 18; canal app, 127 pasajeros, 13 vuelos |
+| S8 | 4% de pases de abordar sin check-in completado | Rule `checkin_bp_has_checkin` | Incidente `high` + cuarentena |
 
 ## Servicios desplegados
 

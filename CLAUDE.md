@@ -14,17 +14,17 @@ Idioma del proyecto: español (código comentado, docs, mensajes de commit y res
 ## Comandos
 
 ```bash
-.venv/Scripts/python -m pytest                  # 49 tests, no tocan AWS (Linux/Mac: .venv/bin/python)
+.venv/Scripts/python -m pytest                  # 50 tests, no tocan AWS (Linux/Mac: .venv/bin/python)
 .venv/Scripts/python data_generator/check_detection.py data_generator/data   # prueba local del modelo
 aws sts get-caller-identity --profile sandbox   # validar credenciales
-scripts/deploy.sh | backfill.sh | run_scenario.sh S0 | destroy.sh           # demo en AWS (Git Bash)
+scripts/deploy.sh | backfill.sh | run_scenario.sh S0 [--date 2026-12-15] | destroy.sh   # demo en AWS (Git Bash)
 ```
 
 Los CSV de `data_generator/data/` no se versionan: `cd data_generator && python generate.py`.
 
 ## Arquitectura en una línea por pieza
 
-- `data_generator/generate.py`: 14 días normales (2026-11-30 a 2026-12-13) + escenarios S0 a S8 del 2026-12-14 (S6-S8 de check-in), seed fija.
+- `data_generator/generate.py`: 14 días normales (2026-11-30 a 2026-12-13) + escenarios S0 a S8 (S6-S8 de check-in) en 4 juegos: 2026-12-14 a 2026-12-17, seed fija.
 - `ml/features.py`: features por hora, entrenamiento, scoring y hallazgo del modelo. **Lo comparten** SageMaker (`ml/train.py`), el Glue job y los tests; cualquier cambio afecta a los tres.
 - `glue/etl_job.py` + `glue/dq.py`: DQ → scoring con el último modelo `Approved` → Iceberg o `quarantine/` → `results/<job_run_id>.json`.
 - EventBridge (`SUCCEEDED` del job) → `lambda/handler.py` lee el resumen → `lambda/incident.py` arma el incidente → `incidents/<correlation_id>.json` (+ webhook opcional `SOBA_WEBHOOK_URL`).
@@ -48,7 +48,7 @@ Los CSV de `data_generator/data/` no se versionan: `cd data_generator && python 
 
 ## Trampas conocidas
 
-- **Historia de Data Quality:** una anomalía sin feedback queda como normal. Cada escenario se corre una vez por backfill; para repetir, ambiente nuevo + `backfill.sh`.
+- **Historia de Data Quality:** una anomalía sin feedback queda como normal. `demo.py scenario` marca con `EXCLUDE` el perfil de DQ del run cuando falla `DetectAnomalies` (también `demo.py dq-feedback <run_id>`). Cada sesión de pruebas usa un juego de fechas distinto (`--date`).
 - **Límites del sandbox (Pluralsight AI sandbox):** sesión de 3 h, 3 training jobs, Glue 4 DPU y ~6 DPU-hours, 10 roles y 10 Lambdas, regiones `us-east-1`/`us-west-2`. Un run de Glue ≈ 2-3 min con 2 DPU.
 - `backfill.sh` salta días ya hechos (`SUCCEEDED` en modo backfill) y acepta `--training-job <nombre>` para reusar un entrenamiento y `--local-train` como plan B.
 - Glue tarda unos segundos en liberar un run (`ConcurrentRunsExceeded`); `demo.py` reintenta.

@@ -2,7 +2,7 @@
 
 Genera los datos sintéticos de la POC con el esquema de bizevents de `sftk-airlines-backend` (25 columnas, nombres con punto como `event.type`; el Glue job los cambia a guion bajo).
 
-- `generate.py`: 14 días normales en `data/baseline/` y los escenarios S0 a S8 (versiones alternas del 2026-12-14) en `data/scenarios/`, más `data/scenarios.csv` con la verdad de terreno. Seed fija por día (`f"{seed}-{i}"`) y por escenario (`f"{seed}-{S}"`).
+- `generate.py`: 14 días normales en `data/baseline/` y los escenarios S0 a S8 en 4 juegos (`--scenario-sets`, fechas 2026-12-14 a 2026-12-17; cada juego son versiones alternas de su día) en `data/scenarios/`, más `data/scenarios.csv` con la verdad de terreno. Seed fija por día (`f"{seed}-{i}"`) y por escenario (`f"{seed}-{S}"` en el primer juego, `f"{seed}-{S}-{fecha}"` en los demás). En los juegos extra el volumen de reservas se ajusta para que el día tenga el promedio de filas de la historia (si no, el check-in de algunas fechas deja `RowCount` 2-3 desviaciones abajo).
 - `check_detection.py`: entrena y puntúa en local con `ml/features.py` (el mismo código que AWS). Salida esperada: S4 marca 13-16 (JFK-LAX), S5 marca 9-11, S6 10-13 (check-in, `DOC_VALIDATION`, MEX), S7 15-18 (check-in, app); S0 a S3 y S8 sin incidente del modelo (S1 y S8 los detecta Data Quality).
 - `data/` no se versiona; se recrea con `python generate.py`.
 

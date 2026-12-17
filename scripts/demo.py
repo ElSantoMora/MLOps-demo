@@ -6,7 +6,9 @@
                                             14 runs del Glue job (historia de DQ) + entrenamiento + registro
   python scripts/demo.py train [--local | --job NOMBRE]
                                             solo entrenar y registrar (SageMaker, local, o un job existente)
-  python scripts/demo.py scenario S4        corre un escenario y muestra el incidente
+  python scripts/demo.py scenario S4 [--date 2026-12-15]
+                                            corre un escenario y muestra el incidente
+  python scripts/demo.py dq-feedback RUN_ID excluye un run de la historia de Data Quality
   python scripts/demo.py purge-models       borra los model packages (antes de terraform destroy)
 
 Perfil: AWS_PROFILE (default "sandbox"). Los nombres salen de `terraform output` en infra/.
@@ -205,13 +207,29 @@ class Demo:
         self.finish_training(training) if training else self.train_local()
         say("backfill listo: historia de Data Quality y modelo Approved")
 
-    def scenario(self, sid):
-        path = next((DATA / "scenarios").glob(f"{sid}_*.csv"), None)
-        if path is None:
-            sys.exit(f"no existe el escenario {sid}; corre upload-data o backfill")
-        date = re.search(r"\d{4}-\d{2}-\d{2}", path.name).group()
+    def dq_feedback(self, run_id):
+        """Excluye de la historia de Anomaly Detection todas las mediciones de un run (feedback EXCLUDE).
+
+        Sin esto, una anomalía ya corrida queda como valor normal y el mismo escenario deja de detectarse.
+        """
+        results = self.glue.list_data_quality_results(
+            Filter={"JobName": self.out["glue_job_name"], "JobRunId": run_id})["Results"]
+        if not results:
+            say(f"sin resultados de Data Quality para {run_id}")
+            return
+        for r in results:
+            profile = self.glue.get_data_quality_result(ResultId=r["ResultId"])["ProfileId"]
+            self.glue.put_data_quality_profile_annotation(ProfileId=profile, InclusionAnnotation="EXCLUDE")
+            say(f"feedback a Data Quality: run {run_id} excluido de la historia (perfil {profile})")
+
+    def scenario(self, sid, date="2026-12-14"):
+        path = DATA / "scenarios" / f"{sid}_{date}.csv"
+        if not path.exists():
+            sys.exit(f"no existe {path.name}; genera los datos (generate.py) y corre upload-data")
         run_id = self.run_glue(f"raw/scenarios/{path.name}", date, sid, "scenario")
         summary = self.summary(run_id)
+        if any(r["kind"] == "anomaly" and r["outcome"] == "Failed" for r in summary["rules"]):
+            self.dq_feedback(run_id)  # para que el escenario se pueda repetir en otra sesión
         cid = summary["correlation_id"]
         say(f"correlation_id {cid}; reglas fallidas: "
             f"{[r['rule'] for r in summary['rules'] if r['outcome'] == 'Failed'] or 'ninguna'}; "
@@ -239,7 +257,10 @@ def main():
     tr = sub.add_parser("train")
     tr.add_argument("--local", action="store_true")
     tr.add_argument("--job", help="registrar un training job existente sin lanzar otro")
-    sub.add_parser("scenario").add_argument("id", choices=[f"S{i}" for i in range(9)])
+    sc = sub.add_parser("scenario")
+    sc.add_argument("id", choices=[f"S{i}" for i in range(9)])
+    sc.add_argument("--date", default="2026-12-14", help="juego de escenarios (fecha del archivo)")
+    sub.add_parser("dq-feedback").add_argument("run_id")
     sub.add_parser("purge-models")
     a = ap.parse_args()
     d = Demo()
@@ -253,7 +274,9 @@ def main():
         else:
             d.finish_training(a.job or d.start_training())
     elif a.cmd == "scenario":
-        d.scenario(a.id)
+        d.scenario(a.id, a.date)
+    elif a.cmd == "dq-feedback":
+        d.dq_feedback(a.run_id)
     elif a.cmd == "purge-models":
         d.purge_models()
 
