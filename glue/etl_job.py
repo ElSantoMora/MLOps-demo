@@ -73,9 +73,23 @@ def read_batch():
     df = df.toDF(*[c.replace(".", "_") for c in df.columns])
     booking = Fn.col("event_type").startswith("booking.")
     has_flight = Fn.col("flight_id").isNotNull() & (Fn.trim(Fn.col("flight_id")) != "")
+    # Check-in: ¿la reserva (código + vuelo) tiene un checkin.completed en el batch? Se marca en los pases.
+    completed = (df.filter(Fn.col("event_type") == "checkin.completed")
+                   .select("confirmation_code", "flight_id").distinct().withColumn("_done", Fn.lit(1.0)))
+    df = df.join(completed, ["confirmation_code", "flight_id"], "left")
+    started_at = Fn.to_timestamp("timestamp", "M/d/yyyy, h:mm:ss a")
+    departs_at = Fn.to_timestamp(Fn.concat_ws(" ", "departure_date", "departure_time"), "yyyy-MM-dd HH:mm")
+    hours_before = (departs_at.cast("long") - started_at.cast("long")) / 3600
     return (df.withColumn("total_price_num", Fn.col("total_price").cast("double"))
               .withColumn("booking_flight_id_complete",
                           Fn.when(booking, Fn.when(has_flight, 1.0).otherwise(0.0)))
+              .withColumn("checkin_bp_has_checkin",
+                          Fn.when(Fn.col("event_type") == "checkin.boarding_pass_issued",
+                                  Fn.coalesce(Fn.col("_done"), Fn.lit(0.0))))
+              .withColumn("checkin_in_window",
+                          Fn.when(Fn.col("event_type") == "checkin.started",
+                                  Fn.when(hours_before.between(1, 24), 1.0).otherwise(0.0)))
+              .drop("_done")
               .withColumn("batch_date", Fn.lit(ARGS["BATCH_DATE"]))
               .withColumn("scenario", Fn.lit(ARGS["SCENARIO"]))
               .withColumn("job_run_id", Fn.lit(RUN_ID))
@@ -135,8 +149,7 @@ def main():
         if bundle is None:
             log("sin modelo Approved; se omite el scoring")
         else:
-            pdf = df.select("timestamp", "event_type", "event_id", "results_count", "origin",
-                            "destination").toPandas()
+            pdf = df.select(*features.COLUMNS).toPandas()
             finding = features.model_finding(features.normalize(pdf), bundle, model_version=version)
             log("scoring", model_version=version, sklearn=bundle["sklearn_version"],
                 anomalous_windows=finding["anomalous_windows"] if finding else [])

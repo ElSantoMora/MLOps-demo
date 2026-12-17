@@ -33,7 +33,7 @@ def main():
     out = Path(a.model_dir)
     out.mkdir(parents=True, exist_ok=True)
     joblib.dump(bundle, out / "model.joblib")
-    metrics = {**bundle["metrics"], "threshold": bundle["threshold"], "train_days": len(files)}
+    metrics = {**bundle["metrics"], "train_days": len(files)}
     (out / "metrics.json").write_text(json.dumps({**metrics, "sklearn_version": bundle["sklearn_version"]}, indent=2))
     for k, v in metrics.items():
         print(f"metric {k}={v}")

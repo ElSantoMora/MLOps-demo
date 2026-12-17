@@ -24,8 +24,22 @@ def test_hourly_features_values():
                           (14, "flight.searched", "1.00")))
     f = F.hourly_features(df)
     assert list(f.columns) == F.FEATURES
-    assert f.iloc[0].tolist() == pytest.approx([1, 1 / 7, 1 / 6])
-    assert f.iloc[1].tolist() == pytest.approx([0, 0, 0])
+    assert f.iloc[0].tolist() == pytest.approx([1, 1 / 7, 1 / 6, 0, 0])
+    assert f.iloc[1].tolist() == pytest.approx([0, 0, 0, 0, 0])
+
+
+def test_checkin_features_values():
+    df = F.normalize(rows(*[(10, "checkin.started", "")] * 5, (10, "checkin.failed", ""),
+                          *[(10, "checkin.completed", "")] * 5, *[(10, "checkin.boarding_pass_issued", "")] * 3))
+    f = F.hourly_features(df).iloc[0]
+    assert f["ci_fail_rate"] == pytest.approx(1 / 10)       # fallas / (iniciados + 5)
+    assert f["ci_bp_gap"] == pytest.approx(2 / 10)          # completados sin pase / (completados + 5)
+
+
+def test_one_detector_per_process(bundle):
+    assert set(bundle["detectors"]) == {"booking", "checkin"}
+    assert bundle["detectors"]["checkin"]["features"] == ["ci_fail_rate", "ci_bp_gap"]
+    assert bundle["metrics"]["threshold"] == bundle["detectors"]["booking"]["threshold"]
 
 
 def test_incident_hours_needs_two_consecutive():
@@ -35,7 +49,7 @@ def test_incident_hours_needs_two_consecutive():
     assert F.incident_hours(s) == [9, 10]
 
 
-@pytest.mark.parametrize("name", ["S0", "S1", "S2", "S3"])
+@pytest.mark.parametrize("name", ["S0", "S1", "S2", "S3", "S8"])
 def test_no_model_incident(read, bundle, name):
     assert F.model_finding(F.normalize(read(name)), bundle) is None
 
@@ -46,6 +60,7 @@ def test_s4_flags_afternoon_on_jfk_lax(read, bundle):
     assert f["reason"] in ("unav_count", "unav_rate")
     assert f["top_route"] == "JFK-LAX"
     assert f["model_version"] == 1
+    assert f["detector"] == "booking" and "process" not in f  # sin campos de check-in
     assert 0 < len(f["sample"]) <= F.SAMPLE_SIZE
     assert all(s["event_id"].startswith("booking.seats_unavailable-") for s in f["sample"])
 
@@ -54,6 +69,31 @@ def test_s5_flags_morning_zero_results(read, bundle):
     f = F.model_finding(F.normalize(read("S5")), bundle)
     assert f["anomalous_windows"] == ["09:00", "10:00", "11:00"]
     assert f["reason"] == "zero_rate"
+
+
+def test_s6_flags_doc_validation_on_mex(read, bundle):
+    f = F.model_finding(F.normalize(read("S6")), bundle)
+    assert f["detector"] == "checkin" and f["process"] == "checkin"
+    assert f["anomalous_windows"] == ["10:00", "11:00", "12:00", "13:00"]
+    assert f["reason"] == "ci_fail_rate"
+    assert f["top_reason"] == "DOC_VALIDATION" and f["top_origin"] == "MEX"
+    assert f["affected_passengers"] > 50 and f["affected_flights"] >= 3
+    assert all(s["event_id"].startswith("checkin.failed-") for s in f["sample"])
+
+
+def test_s7_flags_missing_boarding_pass_on_app(read, bundle):
+    f = F.model_finding(F.normalize(read("S7")), bundle)
+    assert f["anomalous_windows"] == ["15:00", "16:00", "17:00", "18:00"]
+    assert f["reason"] == "ci_bp_gap"
+    assert f["top_reason"] == "BOARDING_PASS_NOT_ISSUED" and f["top_channel"] == "app"
+    assert f["top_origin"] is None  # la falla es del canal, no de un aeropuerto
+    assert all(s["event_id"].startswith("checkin.completed-") for s in f["sample"])
+
+
+def test_finding_handles_spark_nulls(read, bundle):
+    """En Glue los vacíos del CSV llegan como null, no como cadena vacía."""
+    df = read("S6").replace("", None)
+    assert F.model_finding(F.normalize(df), bundle)["top_reason"] == "DOC_VALIDATION"
 
 
 def test_bundle_roundtrip(tmp_path, read, bundle):

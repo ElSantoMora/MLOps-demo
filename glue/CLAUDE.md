@@ -2,7 +2,7 @@
 
 Glue ETL job `mlops-demo-etl` (Glue 5.1, Python 3.11, Spark 3.5, Iceberg).
 
-- `etl_job.py`: solo corre dentro de Glue (importa `awsglue`, `awsgluedq`). Pasos: leer CSV de S3 → columnas con guion bajo + `total_price_num` + `booking_flight_id_complete` → `EvaluateDataQuality` → scoring con el último modelo `Approved` (salvo `MODE=backfill`) → Iceberg `glue_catalog.mlops_demo.booking_events` (particionada por `batch_date`) o copia a `quarantine/` → `results/<JOB_RUN_ID>.json`.
+- `etl_job.py`: solo corre dentro de Glue (importa `awsglue`, `awsgluedq`). Pasos: leer CSV de S3 → columnas con guion bajo + `total_price_num` + `booking_flight_id_complete` + `checkin_bp_has_checkin` (join con los `checkin.completed` del batch) + `checkin_in_window` → `EvaluateDataQuality` → scoring con el último modelo `Approved` (salvo `MODE=backfill`) → Iceberg `glue_catalog.mlops_demo.booking_events` (particionada por `batch_date`) o copia a `quarantine/` → `results/<JOB_RUN_ID>.json`.
 - `dq.py`: lo que no depende de Spark (ruleset DQDL, parseo de `ruleOutcomes`, `correlation_id`, resumen). Se prueba en `tests/test_glue_dq.py`. Cambia aquí las reglas, no en `etl_job.py`.
 
 ## Argumentos del job
@@ -21,3 +21,5 @@ Fijos (Terraform): `--BUCKET --DATASET --DATABASE --MODEL_PACKAGE_GROUP`. Por ru
 ## Desplegar un cambio
 
 El código se sube a `s3://<bucket>/scripts/glue/` con Terraform (`aws_s3_object`). Después de editar: tests → `terraform plan` (debe mostrar solo `aws_s3_object` actualizados) → pedir confirmación → `terraform apply`.
+- Las columnas derivadas de check-in tienen un equivalente en pandas en `tests/test_generator.py::checkin_rule_values`; si cambias una, cambia la otra.
+- Desde el 17 de diciembre el CSV trae 28 columnas: una tabla Iceberg creada con el esquema anterior rechaza el `append`. En un sandbox nuevo no pasa; en uno existente, borrar la tabla y repetir el backfill.

@@ -50,16 +50,19 @@ flowchart LR
 
 ### Escenarios
 
-Hay 14 días normales (historia) y seis escenarios del día siguiente (2026-12-14). La demo del lunes usa S0, S1 y S4.
+Hay 14 días normales (historia) y nueve escenarios del día siguiente (2026-12-14). La demo del lunes 14 usó S0, S1 y S4; S6 a S8 (check-in) se agregaron el 17 de diciembre y aún no se validan en AWS.
 
 | ID | Inyección | Lo detecta | Resultado validado en AWS |
 | --- | --- | --- | --- |
 | S0 | Ninguna | Nadie | Sin incidente |
-| S1 | Llega el 40% de las filas | `DetectAnomalies "RowCount"` | Incidente `medium` |
+| S1 | El archivo se corta: llegan las primeras horas (~40% de las filas) | `DetectAnomalies "RowCount"` | Incidente `medium` |
 | S2 | 30% de bookings sin `flight_id` | Rule de completitud | (pendiente) `high` + cuarentena |
 | S3 | `total_price` x18 en el 30% | Rule de media de precio | (pendiente) `high` + cuarentena |
 | S4 | Pico de `seats_unavailable` en JFK-LAX, 13:00 a 17:00 | Modelo | Incidente `medium`, horas 13 a 16 |
 | S5 | Pico de búsquedas sin resultados, 09:00 a 12:00 | Modelo | (pendiente) `medium` |
+| S6 | Check-in de vuelos desde MEX falla por `DOC_VALIDATION`, 10:00 a 14:00 | Modelo (detector de check-in) | (pendiente) `medium`, horas 10 a 13 |
+| S7 | La app no emite el pase de abordar, 15:00 a 19:00 | Modelo (detector de check-in) | (pendiente) `medium`, horas 15 a 18 |
+| S8 | 4% de pases de abordar sin check-in completado | Rule `checkin_bp_has_checkin` | (pendiente) `high` + cuarentena |
 
 ## Servicios desplegados
 
@@ -228,7 +231,7 @@ aws sagemaker list-model-packages --profile sandbox --model-package-group-name m
 
 | Carpeta | Contenido |
 | --- | --- |
-| `data_generator/` | Datos sintéticos (14 días + escenarios S0 a S5) y prueba local del modelo |
+| `data_generator/` | Datos sintéticos (14 días + escenarios S0 a S8) y prueba local del modelo |
 | `ml/` | Features, entrenamiento y scoring del Isolation Forest (lo comparten SageMaker, Glue y los tests) |
 | `glue/` | Glue ETL job y reglas de Data Quality |
 | `lambda/` | Lambda que arma el JSON de incidente |

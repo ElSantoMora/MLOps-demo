@@ -19,7 +19,7 @@ Mensaje para el cliente: las reglas detectan si el batch llegó mal; el modelo d
 ## Arquitectura
 
 ```text
-Generador de datos (Python, S0 a S5)
+Generador de datos (Python, S0 a S8)
   -> S3 raw/ (un batch por día)
   -> Glue ETL job: rules, Anomaly Detection y scoring con el modelo
        -> Lakehouse Iceberg (Glue Data Catalog)
@@ -35,20 +35,34 @@ El Glue job deja un resumen único; la Lambda lo convierte en un incidente para 
 
 ## Datos y escenarios
 
-Los datos usan el esquema de eventos de `sftk-airlines-backend` con el que prueba el equipo de SOBA: un CSV por día, unos 3,000 eventos, seed fija.
+Los datos usan el esquema de eventos de `sftk-airlines-backend` con el que prueba el equipo de SOBA: un CSV por día, unos 3,000 eventos de búsqueda y reserva más unos 6,000 de check-in, seed fija.
 
-Columnas principales: `timestamp`, `event.type`, `event.id`, `origin`, `destination`, `results_count`, `total_price`, `flight_id`. En total son 25. El Glue job cambia los puntos por guion bajo (`event_type`).
+Columnas principales: `timestamp`, `event.type`, `event.id`, `origin`, `destination`, `results_count`, `total_price`, `flight_id`. En total son 28: las 25 del backend y 3 de check-in (`departure_time`, `checkin.channel`, `checkin.failure_reason`). El Glue job cambia los puntos por guion bajo (`event_type`).
 
-Hay 14 días normales (42,465 eventos) como historia y seis escenarios, cada uno una versión del día siguiente. Supuestos: 3% de pagos con `seats_unavailable` y 30% de búsquedas sin resultados.
+Hay 14 días normales como historia y nueve escenarios, cada uno una versión del día siguiente. Supuestos: 3% de pagos con `seats_unavailable` y 30% de búsquedas sin resultados.
+
+### Check-in (agregado el 17 de diciembre)
+
+Motivo: el equipo pidió demostrar una falla que todo el mundo entienda ("sin check-in no se aborda"). Es una falla de **proceso de negocio**: el servicio responde, pero un grupo de pasajeros no puede completar el check-in, y el monitoreo técnico no lo ve. No había referencia en el backend, así que los eventos los definimos nosotros con el mismo esquema de bizevents.
+
+- Eventos: `checkin.started` → `checkin.documents_validated` (solo vuelos internacionales) → `checkin.seat_confirmed` → `checkin.completed` → `checkin.boarding_pass_issued`; o `checkin.failed` con `checkin.failure_reason` (`DOC_VALIDATION`, `SEAT_UNAVAILABLE`, `TIMEOUT`, `PAYMENT_PENDING`).
+- Itinerario: un vuelo por ruta y día (mismo `flight_id` que las reservas), de 110 a 160 pasajeros, salida entre 06:00 y 22:45. A las 8 rutas se agregan MEX-JFK y MEX-LAX solo para check-in; internacionales son las que tocan MEX.
+- Ventana: de 24 h a 1 h antes de la salida. Canal: app 45%, web 30%, kiosco 15% y mostrador 10% (estos dos solo en las últimas 3 h).
+- Supuestos: 3% de intentos fallan, la mitad reintenta entre 10 y 40 min después, 2% abandona.
+- El check-in se genera después de las reservas y con su propia semilla por vuelo: búsquedas y reservas de S0, S2 a S5 y la historia quedan idénticas a la versión anterior. Igual hay que repetir el backfill, porque cambian `RowCount` y el esquema.
+- **S1 cambió:** antes eran filas al azar; ahora el archivo se corta y llegan las primeras horas completas (~40% de las filas). El muestreo al azar rompía las parejas check-in completado / pase de abordar y el modelo lo confundía con S7. Un archivo truncado es además el caso realista.
 
 | ID | Escenario | Inyección | Lo detecta | Resultado esperado |
 | --- | --- | --- | --- | --- |
 | S0 | Día normal | Ninguna | Nadie | Sin incidente |
-| S1 | Carga incompleta | Llega 40% de las filas | `RowCount` | Incidente |
+| S1 | Carga incompleta | El archivo se corta: llegan las primeras horas (~40% de las filas) | `RowCount` | Incidente |
 | S2 | Booking sin vuelo | 30% sin `flight_id` | `Completeness` | Incidente |
 | S3 | Moneda equivocada | `total_price` x18 en 30% | Rule `Mean` de `total_price` (rango fijo) | Incidente |
 | S4 | Asientos no disponibles | Pico en JFK-LAX, 13:00 a 17:00 (sin cambiar la conversión a booking) | Modelo | Incidente |
 | S5 | Búsquedas sin resultados | Pico de 09:00 a 12:00 | Modelo | Incidente |
+| S6 | Check-in internacional bloqueado | 60% de intentos en vuelos desde MEX fallan por `DOC_VALIDATION`, 10:00 a 14:00 | Modelo (detector de check-in) | Incidente `medium` |
+| S7 | Pase de abordar no emitido | En la app, el check-in se completa pero no se emite el pase, 15:00 a 19:00 | Modelo (detector de check-in) | Incidente `medium` |
+| S8 | Pases sin check-in | 4% de los pasajeros recibe pase sin check-in completado | Rule `checkin_bp_has_checkin` | Incidente `high` + cuarentena |
 
 `scenarios.csv` guarda las horas anómalas (ground truth). El CSV original (286 eventos) solo sirve como referencia de formato: es muy chico para entrenar.
 
@@ -57,9 +71,13 @@ Hay 14 días normales (42,465 eventos) como historia y seis escenarios, cada uno
 **Glue Data Quality** corre dentro del Glue ETL job:
 
 - Rules: `IsComplete "event_id"`, `IsUnique "event_id"`, completitud de `flight_id` > 0.95 solo en eventos `booking.*` (columna derivada `booking_flight_id_complete` con `Mean`; Glue 5.1 rechazó `CustomSQL`) y `Mean "total_price" between 100 and 1000`.
+- Rules de check-in (columnas derivadas en el Glue job, null fuera de los eventos que aplican):
+  - `Mean "checkin_bp_has_checkin" > 0.99`: todo pase de abordar tiene un `checkin.completed` de la misma reserva y vuelo en el batch. Falla en S8 (0.96).
+  - `Mean "checkin_in_window" > 0.99`: todo `checkin.started` cae entre 24 h y 1 h antes de la salida.
+  - Pendiente: "todo check-in corresponde a una reserva existente". Las reservas del generador son para vuelos de 1 a 45 días después, así que no hay cruce dentro del batch; requiere leer la tabla Iceberg.
 - Resultados publicados en Glue (API `list-data-quality-results`, contexto `booking_events_dq`) y como métricas en CloudWatch. No aparecen en la pestaña de la tabla del catálogo porque el job lee el CSV de S3.
 - Anomaly Detection solo con `DetectAnomalies "RowCount"`. Revisión del 13 de diciembre: la completitud global de `flight_id` y la media de `total_price` de S0 quedan fuera del rango de la historia (falso positivo) y en S4 la completitud sube por el pico de bookings, así que esas dos no se usan con `DetectAnomalies`.
-- Analyzers: `RowCount`, `Completeness "flight_id"`, `Mean "total_price"`.
+- Analyzers: `RowCount`, `Completeness "flight_id"`, `Mean "total_price"`, `Completeness "checkin_channel"`.
 - Anomaly Detection activado. Probar el modo FIXED, porque los datos sintéticos no tienen tendencia.
 - Requiere al menos 3 data points ([AWS](https://docs.aws.amazon.com/glue/latest/dg/data-quality-anomaly-detection.html)); usamos 14.
 - Una anomalía se incorpora como valor normal si no se da feedback. Antes de cada ensayo hay que excluirla o reconstruir la historia.
@@ -67,7 +85,11 @@ Hay 14 días normales (42,465 eventos) como historia y seis escenarios, cada uno
 **Modelo custom:** Isolation Forest (scikit-learn).
 
 - Unidad de análisis: ventanas de 1 hora.
-- Features: `unav_count`, `unav_rate` (`seats_unavailable` entre pagos + 5) y `zero_rate` (búsquedas sin resultados entre búsquedas + 5).
+- **Un detector por proceso** (cambio del 17 de diciembre), cada uno con su Isolation Forest y su umbral, en el mismo `model.joblib`:
+  - `booking`: `unav_count`, `unav_rate` (`seats_unavailable` entre pagos + 5) y `zero_rate` (búsquedas sin resultados entre búsquedas + 5).
+  - `checkin`: `ci_fail_rate` (`checkin.failed` entre `checkin.started` + 5) y `ci_bp_gap` (check-ins completados sin pase entre completados + 5).
+  - Por qué: con un solo modelo de 5 features, S6 (tasa de fallas de 0.02 a 0.37) no bajaba del umbral: una feature fuera de rango queda diluida entre las demás.
+  - `model_finding` corre los dos y devuelve el hallazgo más alejado de su umbral (el contrato lleva uno solo). Agrega `detector`, y en check-in: `process`, `top_reason`, `top_channel`, `top_origin` (si concentran ≥60%), `affected_passengers` y `affected_flights`.
 - Umbral: percentil 2 del score de entrenamiento. Solo hay incidente con 2 o más horas seguidas marcadas.
 - Entrenamiento en un SageMaker training job con los 14 días normales.
 - El modelo se registra en Model Registry con sus métricas; el Glue job usa la última versión `Approved`.
@@ -75,6 +97,8 @@ Hay 14 días normales (42,465 eventos) como historia y seis escenarios, cada uno
 - Cada ventana marcada lleva un score y la feature que más se desvía.
 
 Prueba local (scikit-learn 1.9.1, repetida el 13 de diciembre con 1.4.2 y seeds 42, 1, 2 y 3 con el mismo resultado): marca las horas de S4 y S5 y no genera incidente en S0 a S3. La configuración se ajustó contra estos mismos escenarios; con datos reales hay que recalibrar.
+
+Prueba local del 17 de diciembre (con check-in, 1.4.2): con la seed 42, S4 marca 13-16, S5 9-11, S6 10-13 (`DOC_VALIDATION`, MEX, 91 pasajeros, 7 vuelos), S7 15-18 (canal app, 127 pasajeros) y S0 a S3 y S8 sin incidente del modelo. Con las seeds 1, 2 y 3 se detectan igual; en dos casos S6 o S7 suman la hora contigua, y con la seed 1 S6 marca además 06:00 y 07:00 (pocos check-ins a esa hora).
 
 Retraining automático y monitoreo de drift quedan como siguiente fase.
 
@@ -106,6 +130,7 @@ La Lambda siempre guarda el JSON en `s3://<bucket>/incidents/`. Si existe `SOBA_
 - `severity` la calcula la Lambda con reglas fijas, no el LLM: `high` si falla una rule estática (y el batch va a `quarantine/`), `medium` si solo hay anomalías (`DetectAnomalies` o modelo). Por eso S1 sale `medium`.
 - `correlation_id` sirve para no duplicar tickets y para rastrear logs en Elasticsearch.
 - La muestra lleva máximo 5 registros.
+- Hallazgos de check-in (17 de diciembre): campos **opcionales** nuevos en el hallazgo del modelo (`detector`, `process`, `top_reason`, `top_channel`, `top_origin`, `affected_passengers`, `affected_flights`). No quitan ni cambian campos, así que `schema_version` sigue en 1.0; hay que avisar al equipo de SOBA. Ejemplo S6: `"reason": "ci_fail_rate", "top_reason": "DOC_VALIDATION", "top_origin": "MEX", "affected_passengers": 91`.
 
 ## Ambiente e IaC
 
@@ -145,8 +170,9 @@ La primera etapa está lista cuando:
 
 - [ ] `deploy.sh` y `backfill.sh` levantan todo desde cero
 - [ ] S0 no genera incidente
-- [ ] S1 a S5 generan cada uno un JSON válido en `incidents/`
-- [ ] El modelo marca las horas 13 a 16 en S4 y 9 a 11 en S5
+- [ ] S1 a S8 generan cada uno un JSON válido en `incidents/`
+- [ ] El modelo marca las horas 13 a 16 en S4, 9 a 11 en S5, 10 a 13 en S6 y 15 a 18 en S7
+- [ ] S8 sale `high` y en cuarentena por la rule de pases sin check-in
 - [ ] Todos los logs incluyen `correlation_id`
 - [ ] `destroy.sh` no deja recursos activos
 

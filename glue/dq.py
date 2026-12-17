@@ -5,7 +5,6 @@ Se sube junto con ml/features.py como --extra-py-files y se prueba localmente co
 DQ_CONTEXT = "booking_events_dq"  # fijo entre runs: la historia de Anomaly Detection cuelga de este contexto
 
 # Rules estáticas: si una falla, el batch va a quarantine/ y la severidad es high.
-# La regla de flight_id aplica solo a eventos booking.*; se escribe como CustomSQL para no depender del "where".
 STATIC_RULES = [
     'IsComplete "event_id"',
     'IsUnique "event_id"',
@@ -15,13 +14,19 @@ STATIC_RULES = [
     # Rango fijo y no DetectAnomalies: en los datos la media de un día normal (S0) cae fuera del rango
     # de la historia, y daría un falso positivo. S3 (x18) queda muy por encima.
     'Mean "total_price_num" between 100 and 1000',
+    # Check-in (columnas que agrega el Glue job; null fuera de los eventos que aplican):
+    # todo pase de abordar tiene un check-in completado de la misma reserva y vuelo en el batch (S8)...
+    'Mean "checkin_bp_has_checkin" > 0.99',
+    # ...y todo check-in empieza entre 24 h y 1 h antes de la salida.
+    'Mean "checkin_in_window" > 0.99',
 ]
 # Anomaly Detection: si una falla es anomalía (severidad medium, sin cuarentena).
 # Solo RowCount: la completitud global de flight_id depende de la mezcla de eventos y se mueve en S0 y S4.
 ANOMALY_RULES = [
     'DetectAnomalies "RowCount"',
 ]
-ANALYZERS = ['RowCount', 'Completeness "flight_id"', 'Mean "total_price_num"']
+ANALYZERS = ['RowCount', 'Completeness "flight_id"', 'Mean "total_price_num"',
+             'Completeness "checkin_channel"']
 DQ_OPTIONS = {"observations.scope": "ALL", "observations.mode": "FIXED"}
 
 

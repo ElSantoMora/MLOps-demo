@@ -29,7 +29,7 @@ import boto3
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data_generator" / "data"
-METRICS = ["train_windows", "train_flag_rate", "threshold_quantile", "threshold", "train_days"]
+METRICS = ["train_windows", "train_flag_rate", "threshold_quantile", "threshold", "checkin_threshold", "train_days"]
 # Contenedor scikit-learn 1.4-2 de SageMaker por región (el sandbox solo permite estas dos).
 SKLEARN_IMAGE = {
     "us-east-1": "683313688378.dkr.ecr.us-east-1.amazonaws.com/sagemaker-scikit-learn:1.4-2-cpu-py3",
@@ -239,7 +239,7 @@ def main():
     tr = sub.add_parser("train")
     tr.add_argument("--local", action="store_true")
     tr.add_argument("--job", help="registrar un training job existente sin lanzar otro")
-    sub.add_parser("scenario").add_argument("id", choices=[f"S{i}" for i in range(6)])
+    sub.add_parser("scenario").add_argument("id", choices=[f"S{i}" for i in range(9)])
     sub.add_parser("purge-models")
     a = ap.parse_args()
     d = Demo()

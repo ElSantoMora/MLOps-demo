@@ -14,7 +14,7 @@ Idioma del proyecto: español (código comentado, docs, mensajes de commit y res
 ## Comandos
 
 ```bash
-.venv/Scripts/python -m pytest                  # 32 tests, no tocan AWS (Linux/Mac: .venv/bin/python)
+.venv/Scripts/python -m pytest                  # 49 tests, no tocan AWS (Linux/Mac: .venv/bin/python)
 .venv/Scripts/python data_generator/check_detection.py data_generator/data   # prueba local del modelo
 aws sts get-caller-identity --profile sandbox   # validar credenciales
 scripts/deploy.sh | backfill.sh | run_scenario.sh S0 | destroy.sh           # demo en AWS (Git Bash)
@@ -24,7 +24,7 @@ Los CSV de `data_generator/data/` no se versionan: `cd data_generator && python 
 
 ## Arquitectura en una línea por pieza
 
-- `data_generator/generate.py`: 14 días normales (2026-11-30 a 2026-12-13) + escenarios S0 a S5 del 2026-12-14, seed fija.
+- `data_generator/generate.py`: 14 días normales (2026-11-30 a 2026-12-13) + escenarios S0 a S8 del 2026-12-14 (S6-S8 de check-in), seed fija.
 - `ml/features.py`: features por hora, entrenamiento, scoring y hallazgo del modelo. **Lo comparten** SageMaker (`ml/train.py`), el Glue job y los tests; cualquier cambio afecta a los tres.
 - `glue/etl_job.py` + `glue/dq.py`: DQ → scoring con el último modelo `Approved` → Iceberg o `quarantine/` → `results/<job_run_id>.json`.
 - EventBridge (`SUCCEEDED` del job) → `lambda/handler.py` lee el resumen → `lambda/incident.py` arma el incidente → `incidents/<correlation_id>.json` (+ webhook opcional `SOBA_WEBHOOK_URL`).
@@ -42,6 +42,7 @@ Los CSV de `data_generator/data/` no se versionan: `cd data_generator && python 
 | Completitud de `flight_id` en `booking.*` como `Mean "booking_flight_id_complete"` | Glue 5.1 rechaza `CustomSQL` ("Rule Type: CustomSQL is not valid") |
 | `--JOB_RUN_ID` se lee de `sys.argv` | Glue lo reserva; pedirlo en `getResolvedOptions` falla con "conflicting option string" |
 | El pico de S4 no cambia la conversión a booking | Así S4 pasa todas las métricas de DQ y solo lo detecta el modelo (mensaje de la demo) |
+| Un Isolation Forest por proceso (`booking`, `checkin`) en el mismo bundle | Con un solo modelo, la falla de check-in de S6 quedaba diluida entre 5 features y no cruzaba el umbral |
 | Contexto DQ fijo `booking_events_dq` | La historia de Anomaly Detection cuelga de él; cambiarlo obliga a repetir el backfill |
 | Contrato JSON del incidente (`schema_version` 1.0) | Lo consume SOBA; cambios de campos se coordinan con ese equipo y suben `schema_version` |
 

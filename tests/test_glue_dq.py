@@ -7,6 +7,7 @@ def test_ruleset_has_rules_and_analyzers():
     for r in dq.STATIC_RULES + dq.ANOMALY_RULES + dq.ANALYZERS:
         assert r in rs
     assert 'Mean "booking_flight_id_complete" > 0.95' in rs and "CustomSQL" not in rs
+    assert 'Mean "checkin_bp_has_checkin" > 0.99' in rs and 'Mean "checkin_in_window" > 0.99' in rs
 
 
 def test_rule_kinds():
