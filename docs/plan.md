@@ -8,7 +8,7 @@ On Monday, December 14, we show a flow on AWS that detects anomalies in syntheti
 
 | In scope (our team) | Out of scope (other teams) |
 | --- | --- |
-| Synthetic data and scenarios | LLM agents in SOBA |
+| Synthetic data and scenarios | LLM agents in SOVA |
 | Lakehouse on S3 (Iceberg) and Glue Data Catalog | Tickets in ServiceNow |
 | Rules and Anomaly Detection with Glue Data Quality | Log monitoring in Elasticsearch |
 | Custom model in SageMaker with Model Registry |  |
@@ -25,17 +25,17 @@ Data generator (Python, S0 to S8)
        -> Iceberg lakehouse (Glue Data Catalog)
   -> EventBridge (job in SUCCEEDED state)
   -> Lambda: builds the incident JSON and computes severity
-  -> SOBA (LLM agent) -> ServiceNow        [other teams]
+  -> SOVA (LLM agent) -> ServiceNow        [other teams]
 
 SageMaker training (Isolation Forest) -> Model Registry (Approved version) -> Glue ETL job
 Glue and Lambda logs -> CloudWatch Logs -> Elasticsearch   [other teams]
 ```
 
-The Glue job writes a single summary; the Lambda turns it into an incident for SOBA.
+The Glue job writes a single summary; the Lambda turns it into an incident for SOVA.
 
 ## Data and scenarios
 
-The data uses the event schema of `sftk-airlines-backend`, which the SOBA team tests with: one CSV per day, about 3,000 search and booking events plus about 6,000 check-in events, fixed seed.
+The data uses the event schema of `sftk-airlines-backend`, which the SOVA team tests with: one CSV per day, about 3,000 search and booking events plus about 6,000 check-in events, fixed seed.
 
 Main columns: `timestamp`, `event.type`, `event.id`, `origin`, `destination`, `results_count`, `total_price`, `flight_id`. There are 28 in total: the 25 from the backend and 3 for check-in (`departure_time`, `checkin.channel`, `checkin.failure_reason`). The Glue job replaces the dots with underscores (`event_type`).
 
@@ -108,9 +108,9 @@ Local test on December 17 (with check-in, 1.4.2): with seed 42, S4 flags 13-16, 
 
 Automatic retraining and drift monitoring are left for the next phase.
 
-## Integration contract with SOBA (proposal)
+## Integration contract with SOVA (proposal)
 
-The Lambda always stores the JSON in `s3://<bucket>/incidents/`. If `SOBA_WEBHOOK_URL` is set, it also sends it by HTTP POST. That way the demo works even if SOBA is not ready.
+The Lambda always stores the JSON in `s3://<bucket>/incidents/`. If `SOBA_WEBHOOK_URL` is set, it also sends it by HTTP POST. That way the demo works even if SOVA is not ready.
 
 ```json
 {
@@ -136,7 +136,7 @@ The Lambda always stores the JSON in `s3://<bucket>/incidents/`. If `SOBA_WEBHOO
 - `severity` is computed by the Lambda with fixed rules, not by the LLM: `high` if a static rule fails (and the batch goes to `quarantine/`), `medium` if there are only anomalies (`DetectAnomalies` or the model). That is why S1 comes out `medium`.
 - `correlation_id` prevents duplicate tickets and lets logs be traced in Elasticsearch.
 - The sample carries at most 5 records.
-- Check-in findings (December 17): new **optional** fields in the model finding (`detector`, `process`, `top_reason`, `top_channel`, `top_origin`, `affected_passengers`, `affected_flights`). They do not remove or change fields, so `schema_version` stays at 1.0; the SOBA team must be told. S6 example: `"reason": "ci_fail_rate", "top_reason": "DOC_VALIDATION", "top_origin": "MEX", "affected_passengers": 91`.
+- Check-in findings (December 17): new **optional** fields in the model finding (`detector`, `process`, `top_reason`, `top_channel`, `top_origin`, `affected_passengers`, `affected_flights`). They do not remove or change fields, so `schema_version` stays at 1.0; the SOVA team must be told. S6 example: `"reason": "ci_fail_rate", "top_reason": "DOC_VALIDATION", "top_origin": "MEX", "affected_passengers": 91`.
 
 ## Environment and IaC
 
@@ -195,8 +195,8 @@ Backfill: 14 runs `SUCCEEDED` (92 to 244 s each), training job with the same met
 | --- | --- |
 | Saturday 12 | Permissions test, repo, base IaC, data generator |
 | Sunday 13 | Glue job with Data Quality, model, Lambda, backfill, scenarios |
-| Monday 14 | Partial demo: S0, S1 and S4; agree on the contract with SOBA |
-| 15 to 18 | Integration with SOBA, ServiceNow and Elasticsearch; S2 and S3 |
+| Monday 14 | Partial demo: S0, S1 and S4; agree on the contract with SOVA |
+| 15 to 18 | Integration with SOVA, ServiceNow and Elasticsearch; S2 and S3 |
 | 19 and 20 | Rehearsal, screenshots and backup video |
 | Monday 21 | Presentation |
 
@@ -215,7 +215,7 @@ The first stage is done when:
 | Risk or open item | Plan |
 | --- | --- |
 | The 3-hour sandbox session expires before or during the demo | Use the permanent account; the sandbox and a backup video are plan B |
-| It is not known how SOBA receives data | Bring the proposed contract on Monday |
+| It is not known how SOVA receives data | Bring the proposed contract on Monday |
 | False positives on S0 | Tune the rules, the data variation and the model threshold |
 | SageMaker takes longer than expected | Train locally for Monday and migrate later |
 | ServiceNow and Elasticsearch undefined | Confirm on Monday who provides the instances |

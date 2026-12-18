@@ -7,7 +7,7 @@ Lambda `mlops-demo-incident` (Python 3.12, no dependencies beyond boto3).
 
 ## Contract
 
-- The incident schema is the contract with SOBA (`docs/plan.md`). Changing or removing fields bumps `schema_version` and is coordinated with that team; adding optional fields is compatible.
+- The incident schema is the contract with SOVA (`docs/plan.md`). Changing or removing fields bumps `schema_version` and is coordinated with that team; adding optional fields is compatible.
 - `severity` with fixed rules: `high` if there is a failed `glue_dq_rule`; `medium` if there are only `glue_dq_anomaly` or `isolation_forest`.
 - Logs are JSON with `msg`, `component` and `correlation_id` (acceptance criterion: every log carries `correlation_id`).
 

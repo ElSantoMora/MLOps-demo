@@ -41,7 +41,7 @@ variable "glue_workers" {
 }
 
 variable "soba_webhook_url" {
-  description = "SOBA webhook; empty = the incident is only stored in S3"
+  description = "SOVA webhook; empty = the incident is only stored in S3"
   type        = string
   default     = ""
 }

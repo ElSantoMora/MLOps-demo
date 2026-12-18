@@ -1,6 +1,6 @@
 # Demo script: anomaly detection on AWS
 
-Duration: ~40 minutes plus questions. Audience: the client and the SOBA, ServiceNow and Elasticsearch teams.
+Duration: ~40 minutes plus questions. Audience: the client and the SOVA, ServiceNow and Elasticsearch teams.
 Environment: permanent account `poc-airlines` (158711196925), region `us-east-1`. Updated on December 17 with that account's real results.
 
 **Core idea (say it at the start and at the close):**
@@ -19,7 +19,7 @@ Environment: permanent account `poc-airlines` (158711196925), region `us-east-1`
 | 8 | Meanwhile: S6 and S7, passengers who cannot check in | 4 | Check-in incident, Athena (set 2026-12-14) |
 | 9 | Live result: S9 | 5 | Data quality tab, quarantine, incident with 3 findings, the CSV |
 | 10 | Traceability | 3 | CloudWatch Logs Insights with `correlation_id` |
-| 11 | Integration and next steps | 3 | Contract with SOBA |
+| 11 | Integration and next steps | 3 | Contract with SOVA |
 | 12 | Questions | — | — |
 
 **Dynamic:** the scenario set 2026-12-14 (S0 to S8) already ran on December 17 and its results stay in the account. Live, we run only **S9**, a combined scenario (S2 + S3 + S7) prepared for each session, so the audience sees a result produced in that moment. It takes 3 to 5 minutes; blocks 6 to 8 fill that time with the results already there. Step by step for the live run: [live_run.md](live_run.md).
@@ -78,7 +78,7 @@ bash scripts/run_scenario.sh S9 --date 2026-12-16
   - **The batch arrived broken:** incomplete, with empty fields or with prices in another currency. Rules catch it.
   - **The business behaves oddly:** suddenly many customers cannot find a seat on a route, or passengers on an international flight cannot complete check-in. The data is "well formed" and passes any rule, but something is going on.
 - Anyone understands the check-in case: **no check-in, no boarding**. And the system can be "up", responding without errors, while a group of passengers cannot finish. Technical monitoring does not see it.
-- Today a person finds out late. The POC detects it automatically and produces an incident that an agent (SOBA) turns into a ticket.
+- Today a person finds out late. The POC detects it automatically and produces an incident that an agent (SOVA) turns into a ticket.
 
 **Hook question:** "How long does it take you today to find out that passengers on a route cannot check in?"
 
@@ -93,7 +93,7 @@ bash scripts/run_scenario.sh S9 --date 2026-12-16
    - **Custom model** (Isolation Forest) trained in **SageMaker** and versioned in **Model Registry**. The job downloads it and runs it in the same step: there is no endpoint running.
    - It stores the good data in an **Iceberg lakehouse** that Athena can query; bad data goes to quarantine.
 3. When the job finishes, **EventBridge** triggers a **Lambda** that builds the incident.
-4. The incident is stored in S3 and, once SOBA is ready, sent by webhook.
+4. The incident is stored in S3 and, once SOVA is ready, sent by webhook.
 
 **Highlight:**
 - **Serverless:** no servers or endpoints running; you pay per execution.
@@ -105,7 +105,7 @@ bash scripts/run_scenario.sh S9 --date 2026-12-16
 **Show:** S3 → `raw/baseline/` (14 files) and `raw/scenarios/` (36 files: 9 scenarios × 4 dates). Then the scenario table in the README.
 
 **What to say:**
-- The data is synthetic, but it uses **the same schema** as the airline backend the SOBA team tests with, plus 3 check-in columns we defined (28 in total). About 9,000 events per day: ~3,000 searches and bookings and ~5,800 check-in events.
+- The data is synthetic, but it uses **the same schema** as the airline backend the SOVA team tests with, plus 3 check-in columns we defined (28 in total). About 9,000 events per day: ~3,000 searches and bookings and ~5,800 check-in events.
 - Check-in follows the real process: start → document validation (international flights) → seat → check-in completed → boarding pass, or a failure with its reason. By channel: app, web, kiosk and counter.
 - There are **14 normal days** used as history and **9 versions of each test day**, each with an injected problem. So we know exactly what should be detected (ground truth).
 - Today we show four: **S0** (normal), **S1** (caught by the rules), **S4** and **S6** (caught only by the model).
@@ -312,18 +312,18 @@ fields @timestamp, correlation_id, model_version, anomalous_windows
 
 ## 11. Integration and next steps (3 min)
 
-**Show:** the "Integration contract with SOBA" section of `docs/plan.md`.
+**Show:** the "Integration contract with SOVA" section of `docs/plan.md`.
 
 **What to say:**
-- The JSON is a **proposed contract** for SOBA: schema version, severity, findings and sample. Check-in findings add optional fields (reason, channel, origin, affected passengers and flights) without breaking version 1.0. Today it is stored in S3; with one configuration variable (`SOBA_WEBHOOK_URL`) it is sent over HTTP without changing code.
+- The JSON is a **proposed contract** for SOVA: schema version, severity, findings and sample. Check-in findings add optional fields (reason, channel, origin, affected passengers and flights) without breaking version 1.0. Today it is stored in S3; with one configuration variable (`SOBA_WEBHOOK_URL`) it is sent over HTTP without changing code.
 - **Validated in the permanent account:** all 9 scenarios (S0 to S8) gave the expected result.
 - **What is missing:**
-  - Integration with SOBA, ServiceNow and Elasticsearch (agree with each team on who provides the instances).
+  - Integration with SOVA, ServiceNow and Elasticsearch (agree with each team on who provides the instances).
   - Running the job every hour instead of once a day (EventBridge Scheduler), to detect in under an hour.
 - **Next phase:** automatic retraining, drift monitoring, recalibrating with real data and evaluating the platform metrics dataset (`docs/platform_dataset_analysis.md`).
 
 **Decisions to ask for in the meeting:**
-1. Does the JSON contract work for SOBA as it is, including the check-in fields?
+1. Does the JSON contract work for SOVA as it is, including the check-in fields?
 2. Who provides ServiceNow and Elasticsearch, and how do we connect?
 3. Should S1 (incomplete load) be `high` instead of `medium`?
 4. Will the real backend emit check-in events? If so, we adopt its names and fields.
@@ -344,7 +344,7 @@ fields @timestamp, correlation_id, model_version, anomalous_windows
 | What happens if the anomaly repeats tomorrow? | Glue would absorb it into the history as normal; that is why the pipeline gives it feedback (excludes the anomalous run) and keeps detecting it. In production a person or the agent confirms that step. |
 | How is the model updated? | A new version is trained, registered and approved in Model Registry; the job always uses the latest approved one, with no deployments. |
 | Why doesn't the LLM set the severity? | So that it is deterministic and auditable. The LLM writes the ticket; it does not decide the priority. |
-| What if SOBA is down? | The incident is always stored in S3; sending it to the webhook is additional and its failure does not break the flow. |
+| What if SOVA is down? | The incident is always stored in S3; sending it to the webhook is additional and its failure does not break the flow. |
 
 ## Plan B
 

@@ -1,9 +1,9 @@
 # docs/
 
-`plan.md` is the design document shared with the team: goal, architecture, scenarios, Data Quality and model, SOBA contract, sandbox limits, timeline and acceptance criteria.
+`plan.md` is the design document shared with the team: goal, architecture, scenarios, Data Quality and model, SOVA contract, sandbox limits, timeline and acceptance criteria.
 
 - When a design decision changes, update `plan.md` in the same change and record the date and the reason (there are examples already: Terraform, Glue 5.1, DQ rules, S4 adjustment).
-- The "Integration contract with SOBA" section is the reference for the other team.
+- The "Integration contract with SOVA" section is the reference for the other team.
 
 `demo_script.md` is the presentation script (blocks, what to show in the console, what to say, questions and plan B). If resource names, commands or scenario results change, update it too.
 

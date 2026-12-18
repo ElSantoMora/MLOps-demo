@@ -127,7 +127,7 @@ def model_finding(df, bundle, model_version=None):
     """Model finding for the Glue job summary, or None if there is no incident.
 
     df is the output of normalize(). Runs every detector and returns the one furthest from its threshold
-    (the SOBA contract carries a single model finding). It includes hours, reason, route and a sample of events.
+    (the SOVA contract carries a single model finding). It includes hours, reason, route and a sample of events.
     """
     feats = hourly_features(df)
     best = None

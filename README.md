@@ -1,6 +1,6 @@
 # MLOps-demo: anomaly detection on AWS
 
-A proof of concept (POC) that detects anomalies in synthetic airline data and produces a structured incident (JSON) so that an LLM agent (SOBA) can open the ticket. The full design, decisions and timeline are in [docs/plan.md](docs/plan.md). The step-by-step presentation script is in [docs/demo_script.md](docs/demo_script.md).
+A proof of concept (POC) that detects anomalies in synthetic airline data and produces a structured incident (JSON) so that an LLM agent (SOVA) can open the ticket. The full design, decisions and timeline are in [docs/plan.md](docs/plan.md). The step-by-step presentation script is in [docs/demo_script.md](docs/demo_script.md).
 
 **Message for the client:** Data Quality *rules* detect whether the batch arrived broken (for example, incomplete); the *model* detects unusual behavior that passes every rule (for example, a spike of unavailable seats on one route, or passengers who cannot complete check-in).
 
@@ -26,7 +26,7 @@ flowchart LR
     EB --> LAMBDA["Lambda<br/>mlops-demo-incident"]
     RES --> LAMBDA
     LAMBDA --> INC[("S3 incidents/")]
-    LAMBDA -.->|if SOBA_WEBHOOK_URL| SOBA["SOBA → ServiceNow<br/>(another team)"]
+    LAMBDA -.->|if SOBA_WEBHOOK_URL| SOVA["SOVA → ServiceNow<br/>(another team)"]
     GLUE & LAMBDA -.->|JSON logs with correlation_id| CW["CloudWatch Logs<br/>→ Elasticsearch (another team)"]
 ```
 
@@ -99,7 +99,7 @@ Everything is created with Terraform in `infra/` (region `us-east-1`, prefix `ml
 
 ## Incident examples
 
-Both are real outputs from the sandbox demo. The full contract is in [docs/plan.md](docs/plan.md#integration-contract-with-soba-proposal).
+Both are real outputs from the sandbox demo. The full contract is in [docs/plan.md](docs/plan.md#integration-contract-with-sova-proposal).
 
 **S1, incomplete load (detected by Data Quality):**
 
@@ -244,7 +244,7 @@ aws sagemaker list-model-packages --profile sandbox --model-package-group-name m
 | `infra/` | Terraform: bucket, Glue, Lambda, EventBridge, Model Registry and roles |
 | `scripts/` | `deploy.sh`, `backfill.sh`, `run_scenario.sh`, `destroy.sh` and `demo.py` (boto3) |
 | `tests/` | pytest tests (they do not touch AWS) |
-| `docs/` | Plan, decisions, SOBA contract, demo script, live run steps and demo run references |
+| `docs/` | Plan, decisions, SOVA contract, demo script, live run steps and demo run references |
 
 Pinned versions: scikit-learn **1.4.2** must match in `requirements-dev.txt`, in `infra/variables.tf` (Glue) and in the SageMaker container `1.4-2`; if they drift apart, the model may fail to load.
 

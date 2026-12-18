@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-MLOps POC on AWS: detects anomalies in synthetic airline events with Glue Data Quality (rules + Anomaly Detection) and an Isolation Forest, and produces an incident JSON for SOBA (another team's LLM agent). Read `README.md` for the flow and the diagrams, and `docs/plan.md` for the design, the SOBA contract and the decisions.
+MLOps POC on AWS: detects anomalies in synthetic airline events with Glue Data Quality (rules + Anomaly Detection) and an Isolation Forest, and produces an incident JSON for SOVA (another team's LLM agent). Read `README.md` for the flow and the diagrams, and `docs/plan.md` for the design, the SOVA contract and the decisions.
 
 Language: documentation, code comments and docstrings are in **English** (the material is shown to US clients). Replies to the user and commit messages are in Spanish. Log and CLI messages of the Glue job and the scripts are still in Spanish; the Lambda logs are in English (December 18).
 
@@ -44,7 +44,7 @@ The CSV files in `data_generator/data/` are not versioned: `cd data_generator &&
 | The S4 spike does not change the booking conversion | That way S4 passes every DQ metric and only the model detects it (the demo's message) |
 | One Isolation Forest per process (`booking`, `checkin`) in the same bundle | With a single model, the S6 check-in failure got diluted among 5 features and did not cross the threshold |
 | Fixed DQ context `booking_events_dq` | The Anomaly Detection history hangs off it; changing it forces a new backfill |
-| Incident JSON contract (`schema_version` 1.0) | SOBA consumes it; field changes are coordinated with that team and bump `schema_version` |
+| Incident JSON contract (`schema_version` 1.0) | SOVA consumes it; field changes are coordinated with that team and bump `schema_version` |
 
 ## Known pitfalls
 
@@ -65,4 +65,4 @@ The CSV files in `data_generator/data/` are not versioned: `cd data_generator &&
 
 ## Out of scope (other teams or next phase)
 
-SOBA agent, ServiceNow, Elasticsearch, automatic retraining and drift monitoring.
+SOVA agent, ServiceNow, Elasticsearch, automatic retraining and drift monitoring.

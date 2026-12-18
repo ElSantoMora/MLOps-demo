@@ -1,4 +1,4 @@
-"""Turns the Glue job summary into the incident JSON for SOBA. No AWS dependencies.
+"""Turns the Glue job summary into the incident JSON for SOVA. No AWS dependencies.
 
 Summary left by the Glue job in results/<job_run_id>.json:
 {

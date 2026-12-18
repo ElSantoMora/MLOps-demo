@@ -153,7 +153,7 @@ Per daily batch (one local day). The ones that can be written in DQDL are marked
 | **Slow trend** | Growing `disk_used_pct` | Linear regression and days until reaching 80 or 90% |
 | **Data quality** | p95 < p50, dead sensor, resolution change | Rules R6, R12 and R14 |
 
-**Added value for SOBA:** with this dataset the incident can include the **likely root cause** (the first affected entity), the **list of impacted entities** and the **duration**. That is far more useful for the ticket than an isolated anomalous window.
+**Added value for SOVA:** with this dataset the incident can include the **likely root cause** (the first affected entity), the **list of impacted entities** and the **duration**. That is far more useful for the ticket than an isolated anomalous window.
 
 ## 6. What it means for the POC
 
