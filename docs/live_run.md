@@ -86,58 +86,6 @@ Do not change the job parameters in the console (*Job details*): that edits the 
 
 For the other sessions, change the date: `2026-12-17` in the afternoon and `2026-12-16` on December 21.
 
-### Option C: AWS CloudShell (no local terminal needed)
-
-Use this when the laptop cannot run Bash or the AWS CLI. CloudShell is a terminal inside the browser that already has the console session's credentials, so no `--profile` and no SSO login are needed. Every command below is a single line: paste it and press Enter.
-
-1. In the AWS console, with the region set to **N. Virginia (us-east-1)**, choose the **CloudShell** icon (`>_`) in the top bar. If it is not there or access is denied, the permission set does not include CloudShell: use Option B from another machine.
-
-2. Set the session's date. Use `2026-12-15` for the test run, `2026-12-17` for the afternoon session and `2026-12-16` on December 21:
-
-   ```bash
-   D=2026-12-15; B=mlops-demo-158711196925-us-east-1
-   ```
-
-3. Check that the file is in the bucket:
-
-   ```bash
-   aws s3 ls s3://$B/raw/scenarios/S9_$D.csv
-   ```
-
-4. Start the run and keep its ID:
-
-   ```bash
-   RUN=$(aws glue start-job-run --job-name mlops-demo-etl --arguments "{\"--INPUT_KEY\":\"raw/scenarios/S9_$D.csv\",\"--BATCH_DATE\":\"$D\",\"--SCENARIO\":\"S9\",\"--MODE\":\"scenario\"}" --query JobRunId --output text); echo $RUN
-   ```
-
-   If it returns `ConcurrentRunsExceeded`, another run is still active: wait a few seconds and repeat.
-
-5. Follow the run. It prints the state every 20 seconds until it finishes (2 to 4 minutes). Meanwhile, the run also shows in Glue → `mlops-demo-etl` → **Runs**:
-
-   ```bash
-   while :; do S=$(aws glue get-job-run --job-name mlops-demo-etl --run-id $RUN --query JobRun.JobRunState --output text); echo "$(date +%T) $S"; case $S in SUCCEEDED|FAILED|STOPPED|TIMEOUT|ERROR) break;; esac; sleep 20; done
-   ```
-
-6. See the run summary, with the failed rules and the model finding:
-
-   ```bash
-   aws s3 cp s3://$B/results/$RUN.json - | python3 -m json.tool
-   ```
-
-7. Wait for the incident and show it. It checks every 15 seconds for up to 3 minutes:
-
-   ```bash
-   K=incidents/booking_events-$D-s9-${RUN: -8}.json; for i in $(seq 12); do aws s3 cp s3://$B/$K - 2>/dev/null | python3 -m json.tool && break; echo "$(date +%T) waiting for the incident..."; sleep 15; done
-   ```
-
-8. Optional: confirm the batch was quarantined:
-
-   ```bash
-   aws s3 ls s3://$B/quarantine/$D/$RUN/
-   ```
-
-If the CloudShell tab is closed or times out, the run keeps going on AWS, but the variables are lost. Set `D` and `B` again (step 2), take the run ID from Glue → **Runs** and set it with `RUN=jr_...`, then continue from step 5.
-
 ## What happens and how long it takes
 
 | Time (approx.) | What you see |
