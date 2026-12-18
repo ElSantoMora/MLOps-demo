@@ -14,17 +14,17 @@ Language: documentation, code comments and docstrings are in **English** (the ma
 ## Commands
 
 ```bash
-.venv/Scripts/python -m pytest                  # 50 tests, they do not touch AWS (Linux/Mac: .venv/bin/python)
+.venv/Scripts/python -m pytest                  # 56 tests, they do not touch AWS (Linux/Mac: .venv/bin/python)
 .venv/Scripts/python data_generator/check_detection.py data_generator/data   # local model check
 aws sts get-caller-identity --profile sandbox   # validate credentials
-scripts/deploy.sh | backfill.sh | run_scenario.sh S0 [--date 2026-12-15] | destroy.sh   # demo on AWS (Git Bash)
+scripts/deploy.sh | backfill.sh | run_scenario.sh S0 [--date 2026-12-14] | destroy.sh   # demo on AWS (Git Bash)
 ```
 
 The CSV files in `data_generator/data/` are not versioned: `cd data_generator && python generate.py`.
 
 ## Architecture, one line per piece
 
-- `data_generator/generate.py`: 14 normal days (2026-11-30 to 2026-12-13) + scenarios S0 to S8 (S6-S8 are check-in) in 4 sets: 2026-12-14 to 2026-12-17, fixed seed.
+- `data_generator/generate.py`: 14 normal days (2026-11-30 to 2026-12-13) + scenarios S0 to S8 of 2026-12-14 (S6-S8 are check-in) + the combined S9 (S2 + S3 + S7) for the live runs on 2026-12-15 to 2026-12-17, fixed seed. `export_anomalies.py`: reference Excel per CSV.
 - `ml/features.py`: hourly features, training, scoring and the model finding. **Shared** by SageMaker (`ml/train.py`), the Glue job and the tests; any change affects all three.
 - `glue/etl_job.py` + `glue/dq.py`: DQ → scoring with the latest `Approved` model → Iceberg or `quarantine/` → `results/<job_run_id>.json`.
 - EventBridge (job `SUCCEEDED`) → `lambda/handler.py` reads the summary → `lambda/incident.py` builds the incident → `incidents/<correlation_id>.json` (+ optional webhook `SOBA_WEBHOOK_URL`).
@@ -48,7 +48,7 @@ The CSV files in `data_generator/data/` are not versioned: `cd data_generator &&
 
 ## Known pitfalls
 
-- **Data Quality history:** an anomaly without feedback is kept as normal. `demo.py scenario` marks the run's DQ profile with `EXCLUDE` when `DetectAnomalies` fails (also `demo.py dq-feedback <run_id>`). Each test session uses a different set of dates (`--date`).
+- **Data Quality history:** an anomaly without feedback is kept as normal. `demo.py scenario` marks the run's DQ profile with `EXCLUDE` when `DetectAnomalies` fails (also `demo.py dq-feedback <run_id>`). The set 2026-12-14 already ran; each session runs one S9 file (`docs/live_run.md`).
 - **Sandbox limits (Pluralsight AI sandbox):** 3 h session, 3 training jobs, Glue 4 DPU and ~6 DPU-hours, 10 roles and 10 Lambdas, regions `us-east-1`/`us-west-2`. A Glue run ≈ 2-3 min with 2 DPU.
 - `backfill.sh` skips days already done (`SUCCEEDED` in backfill mode) and accepts `--training-job <name>` to reuse a training run and `--local-train` as plan B.
 - Glue takes a few seconds to release a run (`ConcurrentRunsExceeded`); `demo.py` retries.

@@ -53,7 +53,7 @@ The model raises an incident when 2 or more consecutive hours are flagged.
 
 ### Scenarios
 
-There are 14 normal days (history) and nine scenarios for the following day (2026-12-14). The partial demo on Monday the 14th used S0, S1 and S4. On December 17 all nine (S0 to S8, set 2026-12-14) were validated in the permanent account; there are three more sets (2026-12-15 to 2026-12-17) for the next sessions (`run_scenario.sh S4 --date 2026-12-15`). Run IDs and links for the validated set are in [docs/demo_runs.md](docs/demo_runs.md).
+There are 14 normal days (history) and nine scenarios for the following day (2026-12-14). The partial demo on Monday the 14th used S0, S1 and S4. On December 17 all nine (S0 to S8, set 2026-12-14) were validated in the permanent account; run IDs and links are in [docs/demo_runs.md](docs/demo_runs.md). For the live run there is a combined scenario, S9, with one file per session (2026-12-15, 2026-12-16 and 2026-12-17): `run_scenario.sh S9 --date 2026-12-15`. Step by step in [docs/live_run.md](docs/live_run.md).
 
 | ID | Injection | Detected by | Result validated on AWS |
 | --- | --- | --- | --- |
@@ -66,6 +66,7 @@ There are 14 normal days (history) and nine scenarios for the following day (202
 | S6 | Check-in for flights from MEX fails with `DOC_VALIDATION`, 10:00 to 14:00 | Model (check-in detector) | `medium` incident, hours 10 to 13; `DOC_VALIDATION`, MEX, 91 passengers, 7 flights |
 | S7 | The app does not issue the boarding pass, 15:00 to 19:00 | Model (check-in detector) | `medium` incident, hours 15 to 18; app channel, 127 passengers, 13 flights |
 | S8 | 4% of boarding passes without a completed check-in | Rule `checkin_bp_has_checkin` | `high` incident + quarantine |
+| S9 | S2 + S3 + S7 in one file (live run) | Two static rules + model | Expected: `high` incident + quarantine with 3 findings (validated locally) |
 
 ## Deployed services
 
@@ -171,7 +172,7 @@ aws sts get-caller-identity --profile sandbox
 # Demo on AWS (Git Bash)
 scripts/deploy.sh            # terraform apply; asks for "yes"
 scripts/backfill.sh          # DQ history (14 runs) + training and registration, ~45 min
-scripts/run_scenario.sh S0   # then S1 and S4; add --date 2026-12-15 for another scenario set
+scripts/run_scenario.sh S0   # then S1 and S4; scripts/run_scenario.sh S9 --date 2026-12-15 for a live run
 scripts/destroy.sh           # deletes the model packages, then terraform destroy; asks for "yes"
 ```
 
@@ -236,14 +237,14 @@ aws sagemaker list-model-packages --profile sandbox --model-package-group-name m
 
 | Folder | Contents |
 | --- | --- |
-| `data_generator/` | Synthetic data (14 days + scenarios S0 to S8 in 4 date sets) and a local model check |
+| `data_generator/` | Synthetic data (14 days, scenarios S0 to S8 and the combined S9), a local model check and the reference workbooks |
 | `ml/` | Features, training and scoring of the Isolation Forest (shared by SageMaker, Glue and the tests) |
 | `glue/` | Glue ETL job and Data Quality rules |
 | `lambda/` | Lambda that builds the incident JSON |
 | `infra/` | Terraform: bucket, Glue, Lambda, EventBridge, Model Registry and roles |
 | `scripts/` | `deploy.sh`, `backfill.sh`, `run_scenario.sh`, `destroy.sh` and `demo.py` (boto3) |
 | `tests/` | pytest tests (they do not touch AWS) |
-| `docs/` | Plan, decisions, SOBA contract, demo script and demo run references |
+| `docs/` | Plan, decisions, SOBA contract, demo script, live run steps and demo run references |
 
 Pinned versions: scikit-learn **1.4.2** must match in `requirements-dev.txt`, in `infra/variables.tf` (Glue) and in the SageMaker container `1.4-2`; if they drift apart, the model may fail to load.
 

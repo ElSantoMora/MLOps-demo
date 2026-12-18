@@ -101,3 +101,11 @@ def test_bundle_roundtrip(tmp_path, read, bundle):
     loaded = joblib.load(tmp_path / "model.joblib")
     df = F.normalize(read("S4"))
     assert F.model_finding(df, loaded) == F.model_finding(df, bundle)
+
+
+@pytest.mark.parametrize("date", ["2026-12-15", "2026-12-16", "2026-12-17"])
+def test_s9_model_finding_is_the_s7_failure(data_dir, bundle, date):
+    d = pd.read_csv(data_dir / "scenarios" / f"S9_{date}.csv", dtype=str, keep_default_na=False)
+    f = F.model_finding(F.normalize(d), bundle)
+    assert f["detector"] == "checkin" and f["reason"] == "ci_bp_gap" and f["top_channel"] == "app"
+    assert f["anomalous_windows"][:4] == ["15:00", "16:00", "17:00", "18:00"]

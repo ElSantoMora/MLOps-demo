@@ -9,4 +9,6 @@
 
 `demo_runs.md` lists the run IDs, Data Quality result IDs and incident files of the scenario set already run, with console links.
 
+`live_run.md` is the step by step for running the combined scenario S9 by hand in each session, with the Athena queries to show while it runs.
+
 `platform_dataset_analysis.md` analyzes the platform metrics dataset (`airline_ds`), not used by the POC yet.

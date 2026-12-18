@@ -25,9 +25,6 @@ def checkin_rule_values(d):
 
 def test_files_and_schema(data_dir, read):
     assert len(list((data_dir / "baseline").glob("*.csv"))) == 14
-    names = sorted(p.stem for p in (data_dir / "scenarios").glob("*.csv"))
-    dates = ["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17"]
-    assert names == sorted(f"S{i}_{d}" for i in range(9) for d in dates)
     assert len(COLS) == 28
     assert list(read("S0").columns) == list(COLS)
 
@@ -120,7 +117,27 @@ def test_s7_missing_passes_only_app_afternoon(read):
     assert (missing["checkin.channel"] == "app").all() and hour(d)[missing.index].between(15, 18).all()
 
 
-def test_scenario_sets_differ_but_keep_the_first(data_dir):
-    a = (data_dir / "scenarios" / "S4_2026-12-14.csv").read_bytes()
-    b = (data_dir / "scenarios" / "S4_2026-12-15.csv").read_bytes()
-    assert a != b  # another date and another seed: different data
+LIVE_DATES = ["2026-12-15", "2026-12-16", "2026-12-17"]
+
+
+def test_s9_files_only_for_the_live_runs(data_dir):
+    names = sorted(p.name for p in (data_dir / "scenarios").glob("*.csv"))
+    assert names == [f"S{i}_2026-12-14.csv" for i in range(9)] + [f"S9_{d}.csv" for d in LIVE_DATES]
+    files = [(data_dir / "scenarios" / f"S9_{d}.csv").read_bytes() for d in LIVE_DATES]
+    assert len(set(files)) == 3  # another date and another seed: different data
+
+
+@pytest.mark.parametrize("date", LIVE_DATES)
+def test_s9_combines_s2_s3_s7_and_keeps_row_count(data_dir, date):
+    d = pd.read_csv(data_dir / "scenarios" / f"S9_{date}.csv", dtype=str, keep_default_na=False)
+    history = [len(pd.read_csv(p, dtype=str)) for p in (data_dir / "baseline").glob("*.csv")]
+    assert abs(len(d) - sum(history) / len(history)) <= 2  # DetectAnomalies "RowCount" must pass
+    bookings = d[d["event.type"].str.startswith("booking.")]
+    assert (bookings["flight_id"] != "").mean() < 0.95  # S2: completeness rule fails
+    assert d.loc[d["total_price"] != "", "total_price"].astype(float).mean() > 1000  # S3: price rule fails
+    assert all(v > 0.99 for v in checkin_rule_values(d))  # check-in rules pass
+    key = d["confirmation_code"] + "|" + d["flight_id"]
+    passes = set(key[d["event.type"] == "checkin.boarding_pass_issued"])
+    done = d[d["event.type"] == "checkin.completed"]
+    missing = done[~key[done.index].isin(passes)]
+    assert len(missing) > 50 and (missing["checkin.channel"] == "app").all()  # S7

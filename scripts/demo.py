@@ -259,7 +259,7 @@ def main():
     tr.add_argument("--local", action="store_true")
     tr.add_argument("--job", help="register an existing training job without launching another")
     sc = sub.add_parser("scenario")
-    sc.add_argument("id", choices=[f"S{i}" for i in range(9)])
+    sc.add_argument("id", choices=[f"S{i}" for i in range(10)])
     sc.add_argument("--date", default="2026-12-14", help="scenario set (file date)")
     sub.add_parser("dq-feedback").add_argument("run_id")
     sub.add_parser("purge-models")

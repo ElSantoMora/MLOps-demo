@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Synthetic data with the sftk-airlines bizevents schema.
-Usage: python3 generate.py [--out data] [--seed 42] [--events-per-day 3000] [--days 14] [--scenario-sets 4]"""
+Usage: python3 generate.py [--out data] [--seed 42] [--events-per-day 3000] [--days 14] [--live-runs 3]"""
 import argparse, csv, random, statistics, string
 from collections import defaultdict
 from datetime import datetime, timedelta
@@ -28,7 +28,15 @@ SCENARIOS = {"S0": "dia normal", "S1": "carga incompleta (el archivo se corta; l
              "S5": "pico de busquedas sin resultados, 09:00 a 12:00",
              "S6": "falla la validacion de documentos en vuelos internacionales, 10:00 a 14:00",
              "S7": "la app no emite el pase de abordar tras completar el check-in, 15:00 a 19:00",
-             "S8": "pases de abordar sin check-in completado (4% de los pasajeros)"}
+             "S8": "pases de abordar sin check-in completado (4% de los pasajeros)",
+             "S9": "combinado S2 + S3 + S7: reservas sin flight_id, precios x18 y la app sin pase de abordar"}
+# Combined scenarios: the failures of each listed scenario in a single file (for the live run).
+PARTS = {"S9": {"S2", "S3", "S7"}}
+
+
+def has(scenario, part):
+    """True if the scenario injects the failure of `part` (itself or as part of a combined scenario)."""
+    return scenario == part or part in PARTS.get(scenario, ())
 
 # ---- check-in ----
 # One flight per route and day (same flight_id as in the bookings). Two international routes from MEX
@@ -150,7 +158,7 @@ def attempt(d, t, pax, seat, intl, u_fail, normal_reason, u_abandon, u_orphan, s
         return
     d.emit(step(35), "checkin.seat_confirmed", seat_number=seat, **pax)
     d.emit(step(45), "checkin.completed", seat_number=seat, **pax)
-    if scenario == "S7" and pax["checkin.channel"] == "app" and 15 <= t.hour < 19:
+    if has(scenario, "S7") and pax["checkin.channel"] == "app" and 15 <= t.hour < 19:
         return  # the app does not issue the pass
     d.emit(step(47), "checkin.boarding_pass_issued", seat_number=seat, **pax)
 
@@ -214,9 +222,9 @@ def build(day, rng, target, scenario=None):
         last = rows[-1]["_t"].replace(minute=0, second=0, microsecond=0)
         rows = [r for r in rows if r["_t"] < last]
     for r in rows:
-        if scenario == "S2" and r["event.type"].startswith("booking.") and rng.random() < 0.30:
+        if has(scenario, "S2") and r["event.type"].startswith("booking.") and rng.random() < 0.30:
             r["flight_id"] = ""
-        if scenario == "S3" and r["total_price"] and rng.random() < 0.30:
+        if has(scenario, "S3") and r["total_price"] and rng.random() < 0.30:
             r["total_price"] = f"{float(r['total_price']) * 18:.2f}"
     return sorted(rows, key=lambda r: r["_t"], reverse=True)
 
@@ -242,9 +250,9 @@ def main():
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--events-per-day", type=int, default=3000)
     ap.add_argument("--days", type=int, default=14)
-    # Scenario sets: the first is 2026-12-14; each extra set is the next day with another seed
-    # (same failures, different data), so S0-S8 can run in several sessions without repeating date or data.
-    ap.add_argument("--scenario-sets", type=int, default=4)
+    # Live runs: the combined scenario S9 on the days after 2026-12-14 (one per session: test, rehearsal,
+    # presentation), each with its own date and seed so the Data Quality history never sees the same day twice.
+    ap.add_argument("--live-runs", type=int, default=3)
     a = ap.parse_args()
     global CHECKIN_SEED
     CHECKIN_SEED = a.seed
@@ -256,24 +264,32 @@ def main():
         rows = build(day, rng, int(a.events_per_day * rng.uniform(0.95, 1.05)))
         history_rows.append(len(rows))
         write(out / "baseline" / f"events_{day:%Y-%m-%d}.csv", rows)
-    for k in range(a.scenario_sets):
+    # Set 2026-12-14: S0 to S8, each an alternate version of the same day (original seeds, files unchanged).
+    day = start + timedelta(days=a.days)
+    for s in SCENARIOS:
+        if s not in PARTS:
+            write(out / "scenarios" / f"{s}_{day:%Y-%m-%d}.csv", build(day, random.Random(f"{a.seed}-{s}"),
+                                                                        a.events_per_day, s))
+    for k in range(1, a.live_runs + 1):
         day = start + timedelta(days=a.days + k)
-        target = a.events_per_day
-        if k > 0:
-            # Check-in varies by date (passengers per flight); bookings are adjusted so the day has the
-            # history's average volume and DetectAnomalies "RowCount" does not flag it in S0.
-            target = round(statistics.mean(history_rows) - checkin_count(day))
-        for s in SCENARIOS:  # each scenario is an alternate version of the same day
-            # the first set keeps the original seed: its files do not change
-            rng = random.Random(f"{a.seed}-{s}" if k == 0 else f"{a.seed}-{s}-{day:%Y-%m-%d}")
-            write(out / "scenarios" / f"{s}_{day:%Y-%m-%d}.csv", build(day, rng, target, s))
+        # Check-in varies by date (passengers per flight); bookings are adjusted so the day has the
+        # history's average volume and DetectAnomalies "RowCount" does not flag it.
+        target = round(statistics.mean(history_rows) - checkin_count(day))
+        for s in PARTS:
+            seed = f"{a.seed}-{s}-{day:%Y-%m-%d}"
+            rows = build(day, random.Random(seed), target, s)
+            # S7 removes boarding passes, so the file falls short of the average: add the missing rows
+            # as bookings (same seed, so the check-in part does not change).
+            rows = build(day, random.Random(seed), target + round(statistics.mean(history_rows)) - len(rows), s)
+            write(out / "scenarios" / f"{s}_{day:%Y-%m-%d}.csv", rows)
     with (out / "scenarios.csv").open("w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["scenario", "description", "detected_by", "anomalous_hours"])
         expected = {"S0": ("ninguno", ""), "S1": ("Glue DQ RowCount", ""), "S2": ("Glue DQ Completeness", ""),
                     "S3": ("Glue DQ Mean total_price", ""), "S4": ("modelo", "13 14 15 16"), "S5": ("modelo", "9 10 11"),
                     "S6": ("modelo", "10 11 12 13"), "S7": ("modelo", "15 16 17 18"),
-                    "S8": ("Glue DQ boarding pass sin check-in", "")}
+                    "S8": ("Glue DQ boarding pass sin check-in", ""),
+                    "S9": ("Glue DQ Completeness + Mean total_price + modelo", "15 16 17 18")}
         w.writerows([k, v, *expected[k]] for k, v in SCENARIOS.items())
 
 

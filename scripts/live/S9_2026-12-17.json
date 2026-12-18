@@ -1,0 +1,6 @@
+{
+  "--INPUT_KEY": "raw/scenarios/S9_2026-12-17.csv",
+  "--BATCH_DATE": "2026-12-17",
+  "--SCENARIO": "S9",
+  "--MODE": "scenario"
+}

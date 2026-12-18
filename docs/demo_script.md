@@ -13,36 +13,39 @@ Environment: permanent account `poc-airlines` (158711196925), region `us-east-1`
 | 2 | Architecture | 3 | README diagram |
 | 3 | The data and the scenarios | 3 | S3 `raw/`, scenario table |
 | 4 | What was prepared beforehand: history and model | 4 | Glue runs, training job, model version |
-| 5 | S0: a normal day | 3 | Live run, summary, no incident |
-| 6 | S1: an incomplete batch arrives | 4 | Live run, Data quality tab, incident |
-| 7 | S4: something odd that passes every rule | 6 | Live run, model result, Athena |
-| 8 | S6: passengers who cannot check in | 6 | Live run, check-in incident, Athena |
-| 9 | Traceability | 3 | CloudWatch Logs Insights with `correlation_id` |
-| 10 | Integration and next steps | 3 | Contract with SOBA |
-| 11 | Questions | — | — |
+| 5 | Launch the live run (S9) | 1 | Terminal or CLI; Glue → Runs |
+| 6 | Meanwhile: S0 and S1, already run | 4 | Data quality tab, incident (set 2026-12-14) |
+| 7 | Meanwhile: S4, something odd that passes every rule | 5 | Model result, Athena (set 2026-12-14) |
+| 8 | Meanwhile: S6 and S7, passengers who cannot check in | 4 | Check-in incident, Athena (set 2026-12-14) |
+| 9 | Live result: S9 | 5 | Data quality tab, quarantine, incident with 3 findings, the CSV |
+| 10 | Traceability | 3 | CloudWatch Logs Insights with `correlation_id` |
+| 11 | Integration and next steps | 3 | Contract with SOBA |
+| 12 | Questions | — | — |
+
+**Dynamic:** the scenario set 2026-12-14 (S0 to S8) already ran on December 17 and its results stay in the account. Live, we run only **S9**, a combined scenario (S2 + S3 + S7) prepared for each session, so the audience sees a result produced in that moment. It takes 3 to 5 minutes; blocks 6 to 8 fill that time with the results already there. Step by step for the live run: [live_run.md](live_run.md).
 
 ---
 
 ## 0. Preparation
 
-**Why it matters:** the account is permanent, so the Data Quality history and the model are already in place (no backfill needed). But each scenario set runs only once: there are 4 sets with different dates and each session uses one.
+**Why it matters:** the account is permanent, so the Data Quality history and the model are already in place (no backfill needed). The results of set 2026-12-14 are shown as they are; each session runs one S9 file live.
 
-| Set (`--date`) | Use |
+| File | Use |
 | --- | --- |
-| 2026-12-14 | Already run on December 17 (S0 to S8). Its incidents stay in S3 as a **backup**; run IDs and links in [demo_runs.md](demo_runs.md) |
-| 2026-12-15 | Test session with the team |
-| **2026-12-16** | **Demo on the 21st** (the cleanest: every scenario flags exactly its hours) |
-| 2026-12-17 | Extra session or rehearsal (S7 also flags 19:00) |
+| S0 to S8 of 2026-12-14 | Already run on December 17; shown during blocks 6 to 8. Run IDs and links in [demo_runs.md](demo_runs.md) |
+| `S9_2026-12-15.csv` | Test run (December 18) |
+| `S9_2026-12-17.csv` | Afternoon session, December 18 (the model also flags 19:00) |
+| **`S9_2026-12-16.csv`** | **Presentation on December 21** (the cleanest: the model flags exactly 15:00 to 18:00) |
 
 | When | What |
 | --- | --- |
 | T-60 min | Sign in: `aws sso login --profile poc-airlines`. Validate: `aws sts get-caller-identity --profile poc-airlines` |
 | T-50 min | In the terminal: `$env:AWS_PROFILE = "poc-airlines"`, and `terraform -chdir=infra workspace show` must print `poc-airlines` (the scripts read resource names from there) |
-| T-45 min | Confirm the demo set has not been run: `aws s3 ls s3://mlops-demo-158711196925-us-east-1/incidents/ \| findstr 2026-12-16` must print nothing |
+| T-45 min | Confirm the session's S9 file is in `raw/scenarios/` (checklist in [live_run.md](live_run.md)) |
 | T-30 min | Open the console tabs (list below) in **N. Virginia (us-east-1)**. The account is shared: filter by `mlops-demo` |
-| T-15 min | Athena: try the block 7 query with set 2026-12-14. If the console asks for a results location and does not let you save it (the permission set lacks `athena:UpdateWorkGroup`), ask the administrator or use the tables in this script as backup |
+| T-15 min | Athena: try one of the queries in [live_run.md](live_run.md). If the console asks for a results location and does not let you save it (the permission set lacks `athena:UpdateWorkGroup`), ask the administrator or use the tables in this script as backup |
 | T-10 min | Logs Insights: select the groups `/aws-glue/jobs/output` and `/aws/lambda/mlops-demo-incident` |
-| T-5 min | Have the backup at hand: incidents of 2026-12-14 in `incidents/`, screenshots, the README JSON examples and the anomaly workbook (`python data_generator/export_anomalies.py --date 2026-12-16`) to show where the model found each anomaly in the data |
+| T-5 min | Open the session's S9 CSV in Excel and, only for you, its reference workbook `demo_backup/excel/S9_<date>.xlsx` (anomalies in red and the filters to find them; regenerate with `python data_generator/export_anomalies.py`) |
 
 **Tabs open, in the order they are used:**
 
@@ -57,13 +60,13 @@ Environment: permanent account `poc-airlines` (158711196925), region `us-east-1`
 
 SageMaker Studio is not available in the account: the registered model version is shown through the CLI (block 4).
 
-**Demo commands** (from PowerShell; they run in Git Bash underneath):
+**Live command on December 21** (from PowerShell; it runs in Git Bash underneath). Alternatives and checks in [live_run.md](live_run.md):
 
 ```powershell
-bash scripts/run_scenario.sh S0 --date 2026-12-16
+bash scripts/run_scenario.sh S9 --date 2026-12-16
 ```
 
-**Timing trick:** each scenario takes 2 to 4 min in Glue and about 1 more minute in the Lambda. Launch it **at the start** of its block and talk while it runs.
+**Timing:** the run takes 2 to 4 min in Glue and about 1 more minute until the incident. Launch it at block 5 and come back to it at block 9.
 
 ---
 
@@ -127,11 +130,15 @@ bash scripts/run_scenario.sh S0 --date 2026-12-16
 - The model is **versioned and approved** in Model Registry. The Glue job always uses the latest approved version: to change models, a new one is registered and approved, without touching the pipeline.
 - The training job metrics on AWS are **identical** to the local test: the same code runs on both sides.
 
-## 5. S0: a normal day (3 min)
+## 5. Launch the live run (1 min)
 
-**Launch at the start of the block:** `bash scripts/run_scenario.sh S0 --date 2026-12-16`
+**Run:** `bash scripts/run_scenario.sh S9 --date 2026-12-16` and show the run as *Running* in Glue → Runs.
 
-**While it runs, explain the Data Quality rules** (see `README.md`, "What each part detects"):
+**What to say:** "This file arrives now, with three problems hidden in it: two that break the data rules and one that only the model can see. While it runs, let me show you what the pipeline found on a previous day."
+
+## 6. Meanwhile: S0 and S1, already run (4 min)
+
+**S0, a normal day.** Explain the Data Quality rules (see `README.md`, "What each part detects"):
 - `event_id` complete and unique.
 - `flight_id` present in bookings.
 - Average price within a reasonable range.
@@ -139,40 +146,34 @@ bash scripts/run_scenario.sh S0 --date 2026-12-16
 - Row count compared with the history (Anomaly Detection).
 
 **Show the result:**
-1. Glue → Runs → the S0 run → **Data quality** tab: all 7 rules *Passed*.
+1. Glue → Runs → the S0 run of 2026-12-14 (link in [demo_runs.md](demo_runs.md)) → **Data quality** tab: all 7 rules *Passed*.
 2. S3 → `results/<run>.json`: every rule `Passed` and `"model": null`.
-3. S3 → `incidents/`: **nothing new** (the script waits 3 minutes and confirms it).
+3. S3 → `incidents/`: there is **no** S0 incident.
 
 **What to say:**
 - "This may be the most important result: **a normal day makes no noise.** A system that alerts every day ends up ignored."
 - During the design we **removed two detectors** that gave false positives on normal days. It was a deliberate decision so that the alert is credible.
 
-## 6. S1: an incomplete batch arrives (4 min)
-
-**Launch at the start of the block:** `bash scripts/run_scenario.sh S1 --date 2026-12-16`
-
-**While it runs, explain:**
+**S1, an incomplete batch arrives.** Explain:
 - The file was cut off mid-load: only the first hours of the day arrived (~40% of the rows).
 - No fixed rule catches it, because nobody wrote "at least 8,500 rows must arrive". **Glue learned it from the history.**
 
 **Show the result:**
 1. Glue → Runs → the S1 run → **Data quality** tab: `DetectAnomalies "RowCount"` *Failed*, the others *Passed*.
-2. S3 → `incidents/booking_events-2026-12-16-s1-*.json`. Open it and read:
+2. S3 → `incidents/booking_events-2026-12-14-s1-d15a5312.json`. Open it and read:
    - `"source": "glue_dq_anomaly"`
-   - `"message": "RowCount of 3482.0 is lower than the detected lower bound of …"` (in the December 17 rehearsal: 3,500 against a bound of 8,525)
+   - `"message": "RowCount of 3500.0 is lower than the detected lower bound of 8525.0."`
    - `"severity": "medium"`
-3. In the terminal, the script's line about the Data Quality feedback: the run was excluded from the history (the script's messages are in Spanish: "feedback a Data Quality: run … excluido de la historia").
+3. That run was excluded from the Data Quality history right after it ran (feedback `EXCLUDE`).
 
 **What to say:**
 - The message is **readable by a person and by an LLM**: it says what was measured, what the bound was and how much arrived.
 - **Severity:** if a fixed rule fails (corrupt data), it is `high` and the batch goes to quarantine so it does not pollute the lakehouse. If it is a statistical anomaly, it is `medium`.
 - **Feedback:** if nobody tells Glue that this was an anomaly, it absorbs it as "normal" and next time it no longer detects it. The pipeline marks that run as excluded from the history automatically. In production a person or the agent would confirm that step.
 
-## 7. S4: something odd that passes every rule (6 min) ★ key moment
+## 7. Meanwhile: S4, something odd that passes every rule (5 min) ★ key moment
 
-**Launch at the start of the block:** `bash scripts/run_scenario.sh S4 --date 2026-12-16`
-
-**While it runs, explain:**
+**Explain:**
 - Between 1 and 5 in the afternoon, on the **New York → Los Angeles** route, many payments fail because the seat is no longer available. It could be an inventory problem, a broken integration or a bug.
 - **The batch is perfect:** same number of rows, every field filled, normal prices. **No rule will detect it.**
 
@@ -185,88 +186,96 @@ bash scripts/run_scenario.sh S0 --date 2026-12-16
    - `"reason": "unav_count"`: which signal triggered the alert.
    - `"min_score"` (≈ −0.79) against `"threshold"` (−0.7142): how far from normal the worst hour was.
    - `"sample"`: 5 concrete events so the agent or the analyst goes straight to the data.
-3. S3 → `incidents/booking_events-2026-12-16-s4-*.json`: the same finding with `"severity": "medium"`.
+3. S3 → `incidents/booking_events-2026-12-14-s4-80e1d1bf.json`: the same finding with `"severity": "medium"`.
 4. **Athena (impact visual):** compare S0 and S4 hour by hour.
    ```sql
    SELECT hour(date_parse("timestamp", '%m/%d/%Y, %l:%i:%s %p')) AS hour,
           count_if(scenario = 'S0' AND event_type = 'booking.seats_unavailable') AS s0_normal,
           count_if(scenario = 'S4' AND event_type = 'booking.seats_unavailable') AS s4_spike
    FROM mlops_demo.booking_events
-   WHERE batch_date = '2026-12-16' AND scenario IN ('S0', 'S4')
+   WHERE batch_date = '2026-12-14' AND scenario IN ('S0', 'S4')
    GROUP BY 1
    ORDER BY 1;
    ```
-   Expected result with set 2026-12-16 (key rows):
+   Expected result with set 2026-12-14 (key rows):
 
    | hour | s0_normal | s4_spike |
    | --- | --- | --- |
-   | 12 | 0 | 0 |
-   | **13** | 0 | **13** |
-   | **14** | 0 | **11** |
-   | **15** | 0 | **10** |
-   | **16** | 1 | **9** |
-   | 17 | 0 | 0 |
+   | 12 | 0 | 2 |
+   | **13** | 1 | **16** |
+   | **14** | 2 | **7** |
+   | **15** | 2 | **12** |
+   | **16** | 0 | **10** |
+   | 17 | 1 | 0 |
 
-   Point out that outside 13 to 16 both scenarios stay between 0 and 1, and that in those four hours S4 shoots up: they are the same hours the model flagged.
+   Point out that outside 13 to 16 both scenarios stay between 0 and 2, and that in those four hours S4 shoots up: they are the same hours the model flagged.
 
 **What to say:**
 - "This is what rules cannot do: **detect a behavior**, not malformed data."
 - The model does not just say "something is off": it says **when, where and why**, which is what the investigator needs.
 - It only alerts with **2 or more consecutive** odd hours: a single isolated hour can be noise.
 
-## 8. S6: passengers who cannot check in (6 min) ★ the case everyone understands
+## 8. Meanwhile: S6 and S7, passengers who cannot check in (4 min) ★ the case everyone understands
 
-**Launch at the start of the block:** `bash scripts/run_scenario.sh S6 --date 2026-12-16`
-
-**While it runs, explain:**
+**Explain:**
 - From 10:00 to 14:00, **document validation** fails on international flights departing from Mexico City. The service responds, there are no technical errors: 60% of those passengers simply cannot finish their check-in.
 - For technical monitoring everything is green. For the passenger, they cannot board.
 
 **Show the result:**
 1. Glue → Runs → the S6 run → **Data quality** tab: once again, **everything *Passed***.
-2. S3 → `incidents/booking_events-2026-12-16-s6-*.json`. Read it in business language:
+2. S3 → `incidents/booking_events-2026-12-14-s6-1fd0daaa.json`. Read it in business language:
    - `"detector": "checkin"`, `"process": "checkin"`
    - `"anomalous_windows": ["10:00", "11:00", "12:00", "13:00"]`
    - `"top_reason": "DOC_VALIDATION"`: the failure reason.
    - `"top_origin": "MEX"`: where the affected flights depart from.
    - `"top_channel": null`: it is not an app or web problem; it fails on every channel.
-   - `"affected_passengers"` and `"affected_flights"`: the impact (with set 2026-12-16: 55 passengers on 7 flights; in the December 17 rehearsal: 91 on 7).
-   - Closing line: *"Since 10:00, document validation has been failing on departures from MEX: 55 passengers on 7 flights could not check in."*
+   - `"affected_passengers"` and `"affected_flights"`: the impact (91 passengers on 7 flights).
+   - Closing line: *"Since 10:00, document validation has been failing on departures from MEX: 91 passengers on 7 flights could not check in."*
 3. **Athena:** check-in failures per hour, S0 versus S6.
    ```sql
    SELECT hour(date_parse("timestamp", '%m/%d/%Y, %l:%i:%s %p')) AS hour,
           count_if(scenario = 'S0' AND event_type = 'checkin.failed') AS s0_failures,
           count_if(scenario = 'S6' AND event_type = 'checkin.failed') AS s6_failures
    FROM mlops_demo.booking_events
-   WHERE batch_date = '2026-12-16' AND scenario IN ('S0', 'S6')
+   WHERE batch_date = '2026-12-14' AND scenario IN ('S0', 'S6')
    GROUP BY 1
    ORDER BY 1;
    ```
-   Expected result with set 2026-12-16 (key rows):
+   Expected result with set 2026-12-14 (key rows):
 
    | hour | s0_failures | s6_failures |
    | --- | --- | --- |
-   | 10 | 2 | 7 |
-   | **11** | 0 | **19** |
-   | **12** | 1 | **39** |
-   | **13** | 1 | **19** |
-   | 14 | 2 | 3 |
+   | **10** | 2 | **25** |
+   | **11** | 0 | **39** |
+   | **12** | 2 | **45** |
+   | **13** | 2 | **22** |
+   | 14 | 1 | 2 |
 
 **What to say:**
 - The incident already carries what an agent needs to open the ticket: **which process, since when, for what reason, where and how many passengers are affected**.
 - With check-in open 24 h before the flight, detecting this within the next hour leaves time to act before the flights depart. In production the same job runs every hour.
 
-**If there is time left (or in the test sessions):**
-- **S7:** the app completes check-in but does not issue the boarding pass (15:00 to 19:00). The incident says `top_reason: BOARDING_PASS_NOT_ISSUED` and `top_channel: app` (set 2026-12-16: 168 passengers on 14 flights).
-- **S8:** boarding passes are issued without a completed check-in. A **fixed rule** catches it (`checkin_bp_has_checkin`), so it is `high` and the batch goes to **quarantine**: show S3 → `quarantine/2026-12-16/`.
+**S7, as a preview of the live run:** the app completes check-in but does not issue the boarding pass (15:00 to 19:00). Incident `booking_events-2026-12-14-s7-56bfb8ff.json`: `top_reason: BOARDING_PASS_NOT_ISSUED`, `top_channel: app`, 127 passengers on 13 flights. Athena query 2 in [live_run.md](live_run.md) shows completed check-ins against boarding passes per hour.
 
-## 9. Traceability (3 min)
+**If there is time left:** S8, boarding passes issued without a completed check-in. A **fixed rule** catches it (`checkin_bp_has_checkin`), so it is `high` and the batch goes to **quarantine**: show S3 → `quarantine/2026-12-14/`.
+
+## 9. Live result: S9 (5 min)
+
+**Come back to the live run** (the terminal prints the `correlation_id`, the failed rules and the model hours, then the incident). Detail in [live_run.md](live_run.md), "After the run":
+1. Glue → Runs → the S9 run → **Data quality** tab: `booking_flight_id_complete` and `total_price_num` *Failed*, the other five *Passed*.
+2. S3 → `quarantine/2026-12-16/<run>/`: the file was set aside, it never reached the lakehouse.
+3. S3 → `incidents/booking_events-2026-12-16-s9-*.json`: `"severity": "high"`, `"quarantined": true` and **three findings**: two `glue_dq_rule` and the `isolation_forest` finding of the check-in detector (15:00 to 18:00, app, 168 passengers on 14 flights).
+4. **The CSV in Excel:** filter `flight_id` blank on bookings, `total_price` above 1,000, and app check-ins from 3 PM without a boarding pass (filters in the reference workbook).
+
+**What to say:** "One file, three problems, one incident. The rules caught the two data problems and stopped the batch; the model caught the one that the data rules cannot see. The agent receives everything together, with severity and evidence."
+
+## 10. Traceability (3 min)
 
 **Show:** CloudWatch → Logs Insights. Select the groups `/aws-glue/jobs/output` and `/aws/lambda/mlops-demo-incident`, and search for the S6 `correlation_id`:
 
 ```
 fields @timestamp
-| filter @message like /2026-12-16-s6-/
+| filter @message like /2026-12-16-s9-/
 | parse @message '"msg": "*"' as step
 | parse @message '"component": "*"' as component
 | sort @timestamp asc
@@ -275,7 +284,7 @@ fields @timestamp
 
 (Time range: last hour.)
 
-Result of the December 17 rehearsal (S6 of set 2026-12-14): 7 rows that tell the whole journey. The log messages are in Spanish; the English meaning is in the last column.
+Result of the December 17 rehearsal (S6 of set 2026-12-14): 7 rows that tell the whole journey. For S9 the fourth step reads `batch en cuarentena` (batch quarantined) instead of `escrito en Iceberg`. The log messages are in Spanish; the English meaning is in the last column.
 
 | @timestamp (UTC) | component | step | Meaning |
 | --- | --- | --- | --- |
@@ -301,7 +310,7 @@ fields @timestamp, correlation_id, model_version, anomalous_windows
 - Each incident has a **`correlation_id`** that appears in the Glue job logs, the Lambda logs and the JSON. With it the whole journey can be rebuilt: which file arrived, which rules ran, which model version was used and which incident came out.
 - That same id goes to the ServiceNow ticket and to Elasticsearch, and **prevents duplicate tickets** if the process is retried.
 
-## 10. Integration and next steps (3 min)
+## 11. Integration and next steps (3 min)
 
 **Show:** the "Integration contract with SOBA" section of `docs/plan.md`.
 
@@ -319,7 +328,7 @@ fields @timestamp, correlation_id, model_version, anomalous_windows
 3. Should S1 (incomplete load) be `high` instead of `medium`?
 4. Will the real backend emit check-in events? If so, we adopt its names and fields.
 
-## 11. Likely questions
+## 12. Likely questions
 
 | Question | Short answer |
 | --- | --- |
@@ -345,4 +354,4 @@ fields @timestamp, correlation_id, model_version, anomalous_windows
 | A Glue run fails live | Show the error in Glue → Runs (it also demonstrates observability) and switch to the results of set 2026-12-14, already in `incidents/` (links in [demo_runs.md](demo_runs.md)) |
 | The Lambda is slow | Normal up to ~1 min; meanwhile, show `results/<run>.json`, which already has the finding |
 | Athena does not allow queries (no results location) | Show the tables in this script; the numbers come from the same CSV files that were loaded into the table |
-| Someone ran the demo set by mistake | Use set 2026-12-17 (`--date 2026-12-17`); S7 also flags 19:00, the rest is the same |
+| Someone ran the S9 file of the day by mistake | Running it again is safe (the batch goes to quarantine and `RowCount` is normal): it only creates a second incident |

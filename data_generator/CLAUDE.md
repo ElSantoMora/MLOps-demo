@@ -2,9 +2,9 @@
 
 Generates the POC's synthetic data with the bizevents schema of `sftk-airlines-backend` (25 columns plus 3 for check-in, dotted names such as `event.type`; the Glue job turns them into underscores).
 
-- `generate.py`: 14 normal days in `data/baseline/` and scenarios S0 to S8 in 4 sets (`--scenario-sets`, dates 2026-12-14 to 2026-12-17; each set holds alternate versions of its day) in `data/scenarios/`, plus `data/scenarios.csv` with the ground truth. Fixed seed per day (`f"{seed}-{i}"`) and per scenario (`f"{seed}-{S}"` in the first set, `f"{seed}-{S}-{date}"` in the others). In the extra sets the booking volume is adjusted so the day has the history's average row count (otherwise the check-in volume of some dates leaves `RowCount` 2-3 standard deviations low).
+- `generate.py`: 14 normal days in `data/baseline/`, scenarios S0 to S8 of 2026-12-14 (alternate versions of that day) and the combined S9 (`PARTS`: S2 + S3 + S7) on 2026-12-15 to 2026-12-17 (`--live-runs`, one per session) in `data/scenarios/`, plus `data/scenarios.csv` with the ground truth. Fixed seed per day (`f"{seed}-{i}"`) and per scenario (`f"{seed}-{S}"`; S9 `f"{seed}-S9-{date}"`). S9's row count is set to the history mean (bookings fill what S7 removes and what the check-in volume of the date changes), so `RowCount` passes. `has(scenario, part)` decides which failures a scenario injects.
 - `check_detection.py`: trains and scores locally with `ml/features.py` (the same code as AWS). Expected output: S4 flags 13-16 (JFK-LAX), S5 flags 9-11, S6 10-13 (check-in, `DOC_VALIDATION`, MEX), S7 15-18 (check-in, app); S0 to S3 and S8 without a model incident (Data Quality detects S1 and S8).
-- `export_anomalies.py --date <set>`: Excel for the demo (`demo_backup/isolation_forest_anomalies_<set>.xlsx`, not versioned) with the model findings of S4 to S7, the hourly scores and each scenario's events, colored where the anomaly is.
+- `export_anomalies.py`: one reference Excel per scenario CSV in `demo_backup/excel/` (not versioned). First sheet = the CSV unchanged, light red rows = model evidence, dark red cells = values that break a static rule; second sheet = expected result and the filters to find each anomaly in the CSV.
 - `data/` is not versioned; recreate it with `python generate.py`.
 
 ## Care when changing the generator
