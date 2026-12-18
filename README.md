@@ -223,9 +223,9 @@ aws s3 cp s3://$B/results/<job_run_id>.json - --profile sandbox
 aws s3 ls s3://$B/incidents/ --profile sandbox
 aws s3 cp s3://$B/incidents/<correlation_id>.json - --profile sandbox
 
-# Lambda logs (all of them carry correlation_id); the log message text is still in Spanish
+# Lambda logs (all of them carry correlation_id)
 MSYS_NO_PATHCONV=1 aws logs filter-log-events --profile sandbox \
-  --log-group-name /aws/lambda/mlops-demo-incident --filter-pattern '"incidente generado"' \
+  --log-group-name /aws/lambda/mlops-demo-incident --filter-pattern '"incident created"' \
   --query 'events[].message' --output text
 
 # Model versions

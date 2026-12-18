@@ -31,34 +31,34 @@ def post_webhook(url, body, correlation_id):
                                  headers={"Content-Type": "application/json", "X-Correlation-Id": correlation_id})
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
-            jlog(logging.INFO, "webhook enviado", correlation_id=correlation_id, status=resp.status)
+            jlog(logging.INFO, "webhook sent", correlation_id=correlation_id, status=resp.status)
     except Exception as exc:  # the incident is already in S3; no retry here
-        jlog(logging.ERROR, "webhook falló", correlation_id=correlation_id, error=str(exc))
+        jlog(logging.ERROR, "webhook failed", correlation_id=correlation_id, error=str(exc))
 
 
 def handler(event, context=None):
     detail = event.get("detail", {})
     run_id, state = detail.get("jobRunId"), detail.get("state")
     if state != "SUCCEEDED" or not run_id:
-        jlog(logging.INFO, "evento ignorado", job_run_id=run_id, state=state)
+        jlog(logging.INFO, "event ignored", job_run_id=run_id, state=state)
         return {"incident": None}
 
     bucket = os.environ["BUCKET"]
     key = f"{os.environ.get('RESULTS_PREFIX', 'results/')}{run_id}.json"
     summary = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
     cid = summary.get("correlation_id")
-    jlog(logging.INFO, "resumen leído", correlation_id=cid, job_run_id=run_id, key=key)
+    jlog(logging.INFO, "summary read", correlation_id=cid, job_run_id=run_id, key=key)
 
     detected_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     incident = build_incident(summary, detected_at)
     if incident is None:
-        jlog(logging.INFO, "sin incidente", correlation_id=cid)
+        jlog(logging.INFO, "no incident", correlation_id=cid)
         return {"incident": None, "correlation_id": cid}
 
     out_key = f"{os.environ.get('INCIDENTS_PREFIX', 'incidents/')}{cid}.json"
     s3.put_object(Bucket=bucket, Key=out_key, Body=json.dumps(incident, indent=2).encode(),
                   ContentType="application/json")
-    jlog(logging.WARNING, "incidente generado", correlation_id=cid, severity=incident["severity"],
+    jlog(logging.WARNING, "incident created", correlation_id=cid, severity=incident["severity"],
          findings=len(incident["findings"]), key=out_key)
 
     if os.environ.get("SOBA_WEBHOOK_URL"):

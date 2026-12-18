@@ -2,7 +2,7 @@
 
 MLOps POC on AWS: detects anomalies in synthetic airline events with Glue Data Quality (rules + Anomaly Detection) and an Isolation Forest, and produces an incident JSON for SOBA (another team's LLM agent). Read `README.md` for the flow and the diagrams, and `docs/plan.md` for the design, the SOBA contract and the decisions.
 
-Language: documentation, code comments and docstrings are in **English** (the material is shown to US clients). Replies to the user and commit messages are in Spanish. Log and CLI messages emitted by the code are still in Spanish.
+Language: documentation, code comments and docstrings are in **English** (the material is shown to US clients). Replies to the user and commit messages are in Spanish. Log and CLI messages of the Glue job and the scripts are still in Spanish; the Lambda logs are in English (December 18).
 
 ## Working rules
 

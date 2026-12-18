@@ -284,7 +284,7 @@ fields @timestamp
 
 (Time range: last hour.)
 
-Result of the December 17 rehearsal (S6 of set 2026-12-14): 7 rows that tell the whole journey. For S9 the fourth step reads `batch en cuarentena` (batch quarantined) instead of `escrito en Iceberg`. The log messages are in Spanish; the English meaning is in the last column.
+Result of the December 17 rehearsal (S6 of set 2026-12-14): 7 rows that tell the whole journey. For S9 the fourth step reads `batch en cuarentena` (batch quarantined) instead of `escrito en Iceberg`. The Glue job messages are in Spanish (the English meaning is in the last column); the Lambda messages are in English.
 
 | @timestamp (UTC) | component | step | Meaning |
 | --- | --- | --- | --- |
@@ -293,10 +293,10 @@ Result of the December 17 rehearsal (S6 of set 2026-12-14): 7 rows that tell the
 | 21:29:43 | glue-etl | scoring | Model scoring done |
 | 21:29:51 | glue-etl | escrito en Iceberg | Written to Iceberg |
 | 21:29:51 | glue-etl | resumen escrito | Run summary written |
-| 21:31:10 | incident-lambda | resumen leído | Lambda read the summary |
-| 21:31:10 | incident-lambda | incidente generado | Incident created |
+| 21:31:10 | incident-lambda | summary read | Lambda read the summary |
+| 21:31:10 | incident-lambda | incident created | Incident created |
 
-(The console may show "resumen le\u00eddo": the Lambda escapes accents in its logs. It is cosmetic.)
+(Times from the December 17 rehearsal; the Lambda messages were in Spanish then and now read as shown.)
 
 **Model run history** (optional, group `/aws-glue/jobs/output`):
 
