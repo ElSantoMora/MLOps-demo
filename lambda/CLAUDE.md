@@ -1,16 +1,16 @@
 # lambda/
 
-Lambda `mlops-demo-incident` (Python 3.12, sin dependencias fuera de boto3).
+Lambda `mlops-demo-incident` (Python 3.12, no dependencies beyond boto3).
 
-- `handler.py`: recibe el evento de EventBridge `Glue Job State Change` (`SUCCEEDED`), lee `results/<jobRunId>.json`, escribe `incidents/<correlation_id>.json` y, si existe `SOBA_WEBHOOK_URL`, hace POST (un fallo del webhook se registra pero no tumba la Lambda: el incidente ya quedó en S3).
-- `incident.py`: lógica pura y probada (`tests/test_lambda.py`). Devuelve `None` en runs de backfill o si no hay hallazgos.
+- `handler.py`: receives the EventBridge event `Glue Job State Change` (`SUCCEEDED`), reads `results/<jobRunId>.json`, writes `incidents/<correlation_id>.json` and, if `SOBA_WEBHOOK_URL` is set, sends a POST (a webhook failure is logged but does not bring the Lambda down: the incident is already in S3).
+- `incident.py`: pure, tested logic (`tests/test_lambda.py`). Returns `None` for backfill runs or when there are no findings.
 
-## Contrato
+## Contract
 
-- El esquema del incidente es el contrato con SOBA (`docs/plan.md`). Cambiar o quitar campos sube `schema_version` y se coordina con ese equipo; agregar campos opcionales es compatible.
-- `severity` con reglas fijas: `high` si hay un `glue_dq_rule` fallido; `medium` si solo hay `glue_dq_anomaly` o `isolation_forest`.
-- Los logs son JSON con `msg`, `component` y `correlation_id` (criterio de aceptación: todos los logs llevan `correlation_id`).
+- The incident schema is the contract with SOBA (`docs/plan.md`). Changing or removing fields bumps `schema_version` and is coordinated with that team; adding optional fields is compatible.
+- `severity` with fixed rules: `high` if there is a failed `glue_dq_rule`; `medium` if there are only `glue_dq_anomaly` or `isolation_forest`.
+- Logs are JSON with `msg`, `component` and `correlation_id` (acceptance criterion: every log carries `correlation_id`).
 
-## Desplegar
+## Deploying
 
-Terraform empaqueta `handler.py` e `incident.py` con `archive_file`. `terraform plan` debe mostrar solo la función actualizada; pedir confirmación antes de `apply`.
+Terraform packages `handler.py` and `incident.py` with `archive_file`. `terraform plan` must show only the updated function; ask for confirmation before `apply`.

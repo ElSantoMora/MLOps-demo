@@ -1,27 +1,27 @@
-"""Partes del Glue job que no dependen de Spark: ruleset DQDL, lectura de resultados y resumen.
+"""Parts of the Glue job that do not depend on Spark: DQDL ruleset, result parsing and summary.
 
-Se sube junto con ml/features.py como --extra-py-files y se prueba localmente con pytest.
+Uploaded together with ml/features.py as --extra-py-files and tested locally with pytest.
 """
-DQ_CONTEXT = "booking_events_dq"  # fijo entre runs: la historia de Anomaly Detection cuelga de este contexto
+DQ_CONTEXT = "booking_events_dq"  # fixed across runs: the Anomaly Detection history hangs off this context
 
-# Rules estáticas: si una falla, el batch va a quarantine/ y la severidad es high.
+# Static rules: if one fails, the batch goes to quarantine/ and the severity is high.
 STATIC_RULES = [
     'IsComplete "event_id"',
     'IsUnique "event_id"',
-    # Completitud de flight_id solo en booking.*: el Glue job agrega esta columna (1.0/0.0 en bookings,
-    # null en el resto) y Mean ignora los null. CustomSQL no lo acepta Glue 5.1 ("Rule Type: CustomSQL is not valid").
+    # flight_id completeness on booking.* only: the Glue job adds this column (1.0/0.0 on bookings,
+    # null elsewhere) and Mean ignores nulls. Glue 5.1 does not accept CustomSQL ("Rule Type: CustomSQL is not valid").
     'Mean "booking_flight_id_complete" > 0.95',
-    # Rango fijo y no DetectAnomalies: en los datos la media de un día normal (S0) cae fuera del rango
-    # de la historia, y daría un falso positivo. S3 (x18) queda muy por encima.
+    # Fixed range rather than DetectAnomalies: in the data, the mean of a normal day (S0) falls outside
+    # the history's range and would give a false positive. S3 (x18) lands far above it.
     'Mean "total_price_num" between 100 and 1000',
-    # Check-in (columnas que agrega el Glue job; null fuera de los eventos que aplican):
-    # todo pase de abordar tiene un check-in completado de la misma reserva y vuelo en el batch (S8)...
+    # Check-in (columns added by the Glue job; null outside the events they apply to):
+    # every boarding pass has a completed check-in for the same booking and flight in the batch (S8)...
     'Mean "checkin_bp_has_checkin" > 0.99',
-    # ...y todo check-in empieza entre 24 h y 1 h antes de la salida.
+    # ...and every check-in starts between 24 h and 1 h before departure.
     'Mean "checkin_in_window" > 0.99',
 ]
-# Anomaly Detection: si una falla es anomalía (severidad medium, sin cuarentena).
-# Solo RowCount: la completitud global de flight_id depende de la mezcla de eventos y se mueve en S0 y S4.
+# Anomaly Detection: a failure here is an anomaly (severity medium, no quarantine).
+# RowCount only: the global completeness of flight_id depends on the event mix and moves in S0 and S4.
 ANOMALY_RULES = [
     'DetectAnomalies "RowCount"',
 ]
@@ -41,7 +41,7 @@ def rule_kind(rule):
 
 
 def parse_outcomes(rows):
-    """rows: filas de ruleOutcomes como dicts (Rule, Outcome, FailureReason, EvaluatedMetrics)."""
+    """rows: ruleOutcomes rows as dicts (Rule, Outcome, FailureReason, EvaluatedMetrics)."""
     out = []
     for r in rows:
         rule = r.get("Rule", "")

@@ -13,7 +13,7 @@ def hour(d):
 
 
 def checkin_rule_values(d):
-    """Equivalente en pandas de las columnas que agrega el Glue job para las reglas de check-in."""
+    """pandas equivalent of the columns the Glue job adds for the check-in rules."""
     key = d["confirmation_code"] + "|" + d["flight_id"]
     done = set(key[d["event.type"] == "checkin.completed"])
     has_checkin = key[d["event.type"] == "checkin.boarding_pass_issued"].isin(done).mean()
@@ -39,10 +39,10 @@ def test_event_ids_unique(read):
 
 
 def test_s1_is_a_cut_file(read):
-    """Carga incompleta: llegan ~40% de las filas y son las primeras horas completas del día."""
+    """Incomplete load: ~40% of the rows arrive, and they are the first complete hours of the day."""
     s1, s0 = read("S1"), read("S0")
     assert 0.35 < len(s1) / len(s0) < 0.45
-    assert sorted(hour(s1).unique()) == list(range(hour(s1).max() + 1))  # desde las 00:00, sin huecos
+    assert sorted(hour(s1).unique()) == list(range(hour(s1).max() + 1))  # from 00:00, without gaps
     assert hour(s1).max() < 12
 
 
@@ -63,7 +63,7 @@ def test_s4_spike_is_jfk_lax_afternoon(read):
     d = read("S4")
     unav = d[d["event.type"] == "booking.seats_unavailable"]
     in_spike = unav[hour(d)[unav.index].between(13, 16)]
-    assert len(in_spike) / len(unav) > 0.5  # 4 de 24 horas concentran más de la mitad
+    assert len(in_spike) / len(unav) > 0.5  # 4 of 24 hours hold more than half
     assert (in_spike["origin"] == "New York (JFK)").mean() > 0.7
 
 
@@ -74,7 +74,7 @@ def test_deterministic(tmp_path, data_dir):
 
 
 def test_s4_passes_data_quality_metrics(data_dir, read):
-    """S4 solo debe detectarlo el modelo: completitud y media de precio dentro de la historia (|z| < 2)."""
+    """Only the model should detect S4: completeness and mean price within the history (|z| < 2)."""
     def stats(d):
         return d["flight_id"].ne("").mean(), pd.to_numeric(d["total_price"].replace("", None)).mean()
     base = pd.DataFrame([stats(pd.read_csv(p, dtype=str, keep_default_na=False))
@@ -123,4 +123,4 @@ def test_s7_missing_passes_only_app_afternoon(read):
 def test_scenario_sets_differ_but_keep_the_first(data_dir):
     a = (data_dir / "scenarios" / "S4_2026-12-14.csv").read_bytes()
     b = (data_dir / "scenarios" / "S4_2026-12-15.csv").read_bytes()
-    assert a != b  # otra fecha y otra semilla: datos distintos
+    assert a != b  # another date and another seed: different data

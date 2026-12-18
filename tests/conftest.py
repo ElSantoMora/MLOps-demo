@@ -6,13 +6,13 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")  # boto3.client() en handler.py lo pide al importar
+os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")  # boto3.client() in handler.py needs it at import time
 ROOT = Path(__file__).resolve().parent.parent
 
 
 @pytest.fixture(scope="session")
 def data_dir(tmp_path_factory):
-    """Genera los datos una vez por sesión con la seed por defecto, igual que en AWS."""
+    """Generates the data once per session with the default seed, same as on AWS."""
     out = tmp_path_factory.mktemp("data")
     subprocess.run([sys.executable, str(ROOT / "data_generator" / "generate.py"), "--out", str(out)], check=True)
     return out

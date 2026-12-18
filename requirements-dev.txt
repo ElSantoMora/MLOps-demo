@@ -1,4 +1,4 @@
-# Versiones fijas: scikit-learn debe coincidir con el contenedor de SageMaker 1.4-2 y con el Glue job (5.1).
+# Pinned versions: scikit-learn must match the SageMaker 1.4-2 container and the Glue job (5.1).
 scikit-learn==1.4.2
 numpy==1.26.4
 pandas==2.2.3

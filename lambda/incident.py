@@ -1,13 +1,13 @@
-"""Convierte el resumen del Glue job en el JSON de incidente para SOBA. Sin dependencias de AWS.
+"""Turns the Glue job summary into the incident JSON for SOBA. No AWS dependencies.
 
-Resumen que deja el Glue job en results/<job_run_id>.json:
+Summary left by the Glue job in results/<job_run_id>.json:
 {
   "correlation_id": "booking_events-2026-12-14-s4-<run>",
   "dataset": "booking_events", "batch_date": "2026-12-14", "scenario": "S4", "job_run_id": "jr_...",
   "row_count": 3000, "quarantined": false,
   "rules": [{"rule": "IsComplete \"event_id\"", "kind": "rule" | "anomaly", "outcome": "Passed" | "Failed",
              "message": "..."}],
-  "model": {... hallazgo de ml/features.py ...} | null
+  "model": {... finding from ml/features.py ...} | null
 }
 """
 SCHEMA_VERSION = "1.0"
@@ -26,14 +26,14 @@ def findings(summary):
 
 
 def severity(found):
-    """Reglas fijas, no el LLM: high si falla una rule estática, medium si solo hay anomalías."""
+    """Fixed rules, not the LLM: high if a static rule fails, medium if there are only anomalies."""
     if any(f["source"] == "glue_dq_rule" for f in found):
         return "high"
     return "medium" if found else None
 
 
 def build_incident(summary, detected_at):
-    """Devuelve el incidente o None si no hay nada que reportar (S0, o runs del backfill)."""
+    """Returns the incident, or None if there is nothing to report (S0, or backfill runs)."""
     if summary.get("mode") == "backfill":
         return None
     found = findings(summary)

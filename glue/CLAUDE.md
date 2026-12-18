@@ -2,24 +2,24 @@
 
 Glue ETL job `mlops-demo-etl` (Glue 5.1, Python 3.11, Spark 3.5, Iceberg).
 
-- `etl_job.py`: solo corre dentro de Glue (importa `awsglue`, `awsgluedq`). Pasos: leer CSV de S3 → columnas con guion bajo + `total_price_num` + `booking_flight_id_complete` + `checkin_bp_has_checkin` (join con los `checkin.completed` del batch) + `checkin_in_window` → `EvaluateDataQuality` → scoring con el último modelo `Approved` (salvo `MODE=backfill`) → Iceberg `glue_catalog.mlops_demo.booking_events` (particionada por `batch_date`) o copia a `quarantine/` → `results/<JOB_RUN_ID>.json`.
-- `dq.py`: lo que no depende de Spark (ruleset DQDL, parseo de `ruleOutcomes`, `correlation_id`, resumen). Se prueba en `tests/test_glue_dq.py`. Cambia aquí las reglas, no en `etl_job.py`.
+- `etl_job.py`: runs only inside Glue (imports `awsglue`, `awsgluedq`). Steps: read CSV from S3 → underscored columns + `total_price_num` + `booking_flight_id_complete` + `checkin_bp_has_checkin` (join with the batch's `checkin.completed`) + `checkin_in_window` → `EvaluateDataQuality` → scoring with the latest `Approved` model (except `MODE=backfill`) → Iceberg `glue_catalog.mlops_demo.booking_events` (partitioned by `batch_date`) or copy to `quarantine/` → `results/<JOB_RUN_ID>.json`.
+- `dq.py`: everything that does not depend on Spark (DQDL ruleset, `ruleOutcomes` parsing, `correlation_id`, summary). Tested in `tests/test_glue_dq.py`. Change the rules here, not in `etl_job.py`.
 
-## Argumentos del job
+## Job arguments
 
-Fijos (Terraform): `--BUCKET --DATASET --DATABASE --MODEL_PACKAGE_GROUP`. Por run (`scripts/demo.py`): `--INPUT_KEY --BATCH_DATE --SCENARIO --MODE` (`backfill` | `scenario`).
+Fixed (Terraform): `--BUCKET --DATASET --DATABASE --MODEL_PACKAGE_GROUP`. Per run (`scripts/demo.py`): `--INPUT_KEY --BATCH_DATE --SCENARIO --MODE` (`backfill` | `scenario`).
 
-## Lo que ya se aprendió en AWS
+## What was already learned on AWS
 
-- `--JOB_RUN_ID` es reservado: no va en `getResolvedOptions`; se lee de `sys.argv` (`job_run_id()`).
-- `CustomSQL` no es válido en Glue 5.1 con `EvaluateDataQuality`; usar columnas derivadas + `Mean`/`Completeness`.
-- `DetectAnomalies` necesita 3 runs de historia; después responde `Passed` o `Failed` con un mensaje como "RowCount of 1200.0 is lower than the detected lower bound of 2805.0".
-- El contexto `booking_events_dq` debe quedar fijo: la historia depende de él.
-- Resultados publicados con `enableDataQualityResultsPublishing` (API `list-data-quality-results`) y métricas en CloudWatch; no salen en la pestaña de la tabla del catálogo.
-- Un run tarda 2 a 3 min con 2 DPU; cada run fallido cuesta DPU del sandbox, así que valida local (tests, `py_compile`) antes de subir.
+- `--JOB_RUN_ID` is reserved: it does not go in `getResolvedOptions`; it is read from `sys.argv` (`job_run_id()`).
+- `CustomSQL` is not valid on Glue 5.1 with `EvaluateDataQuality`; use derived columns + `Mean`/`Completeness`.
+- `DetectAnomalies` needs 3 runs of history; afterwards it answers `Passed` or `Failed` with a message such as "RowCount of 1200.0 is lower than the detected lower bound of 2805.0".
+- The context `booking_events_dq` must stay fixed: the history depends on it.
+- Results are published with `enableDataQualityResultsPublishing` (API `list-data-quality-results`) and as CloudWatch metrics; they do not show up in the catalog table's tab.
+- A run takes 2 to 3 min with 2 DPU; each failed run costs sandbox DPU, so validate locally (tests, `py_compile`) before uploading.
 
-## Desplegar un cambio
+## Deploying a change
 
-El código se sube a `s3://<bucket>/scripts/glue/` con Terraform (`aws_s3_object`). Después de editar: tests → `terraform plan` (debe mostrar solo `aws_s3_object` actualizados) → pedir confirmación → `terraform apply`.
-- Las columnas derivadas de check-in tienen un equivalente en pandas en `tests/test_generator.py::checkin_rule_values`; si cambias una, cambia la otra.
-- Desde el 17 de diciembre el CSV trae 28 columnas: una tabla Iceberg creada con el esquema anterior rechaza el `append`. En un sandbox nuevo no pasa; en uno existente, borrar la tabla y repetir el backfill.
+The code is uploaded to `s3://<bucket>/scripts/glue/` with Terraform (`aws_s3_object`). After editing: tests → `terraform plan` (it must show only updated `aws_s3_object` resources) → ask for confirmation → `terraform apply`.
+- The derived check-in columns have a pandas equivalent in `tests/test_generator.py::checkin_rule_values`; if you change one, change the other.
+- Since December 17 the CSV has 28 columns: an Iceberg table created with the previous schema rejects the `append`. It does not happen in a new sandbox; in an existing one, drop the table and repeat the backfill.

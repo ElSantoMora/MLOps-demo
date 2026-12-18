@@ -1,68 +1,68 @@
 # CLAUDE.md
 
-POC de MLOps en AWS: detecta anomalías en eventos sintéticos de una aerolínea con Glue Data Quality (rules + Anomaly Detection) y un Isolation Forest, y genera un JSON de incidente para SOBA (agente LLM de otro equipo). Lee `README.md` para el flujo y los diagramas, y `docs/plan.md` para el diseño, el contrato con SOBA y las decisiones.
+MLOps POC on AWS: detects anomalies in synthetic airline events with Glue Data Quality (rules + Anomaly Detection) and an Isolation Forest, and produces an incident JSON for SOBA (another team's LLM agent). Read `README.md` for the flow and the diagrams, and `docs/plan.md` for the design, the SOBA contract and the decisions.
 
-Idioma del proyecto: español (código comentado, docs, mensajes de commit y respuestas al usuario).
+Language: documentation, code comments and docstrings are in **English** (the material is shown to US clients). Replies to the user and commit messages are in Spanish. Log and CLI messages emitted by the code are still in Spanish.
 
-## Reglas de trabajo
+## Working rules
 
-- **Pide confirmación antes de crear, modificar o borrar recursos en AWS** (terraform apply/destroy, start-job-run, training jobs, subir o borrar en S3). Leer (describe, list, get, logs) no necesita confirmación.
-- Propón un plan antes de cambios grandes. `docs/plan.md` es la fuente de verdad del diseño: si una decisión cambia, actualízalo en el mismo commit.
-- Sin credenciales en el repo. El acceso es por el perfil de AWS CLI `sandbox`.
-- Commits en español; no hacer push sin que el usuario lo pida.
+- **Ask for confirmation before creating, modifying or deleting AWS resources** (terraform apply/destroy, start-job-run, training jobs, uploading or deleting in S3). Reading (describe, list, get, logs) needs no confirmation.
+- Propose a plan before large changes. `docs/plan.md` is the source of truth for the design: if a decision changes, update it in the same commit.
+- No credentials in the repo. Access is through the AWS CLI profile `sandbox` or `poc-airlines` (SSO).
+- Commit messages in Spanish; do not push unless the user asks.
 
-## Comandos
+## Commands
 
 ```bash
-.venv/Scripts/python -m pytest                  # 50 tests, no tocan AWS (Linux/Mac: .venv/bin/python)
-.venv/Scripts/python data_generator/check_detection.py data_generator/data   # prueba local del modelo
-aws sts get-caller-identity --profile sandbox   # validar credenciales
-scripts/deploy.sh | backfill.sh | run_scenario.sh S0 [--date 2026-12-15] | destroy.sh   # demo en AWS (Git Bash)
+.venv/Scripts/python -m pytest                  # 50 tests, they do not touch AWS (Linux/Mac: .venv/bin/python)
+.venv/Scripts/python data_generator/check_detection.py data_generator/data   # local model check
+aws sts get-caller-identity --profile sandbox   # validate credentials
+scripts/deploy.sh | backfill.sh | run_scenario.sh S0 [--date 2026-12-15] | destroy.sh   # demo on AWS (Git Bash)
 ```
 
-Los CSV de `data_generator/data/` no se versionan: `cd data_generator && python generate.py`.
+The CSV files in `data_generator/data/` are not versioned: `cd data_generator && python generate.py`.
 
-## Arquitectura en una línea por pieza
+## Architecture, one line per piece
 
-- `data_generator/generate.py`: 14 días normales (2026-11-30 a 2026-12-13) + escenarios S0 a S8 (S6-S8 de check-in) en 4 juegos: 2026-12-14 a 2026-12-17, seed fija.
-- `ml/features.py`: features por hora, entrenamiento, scoring y hallazgo del modelo. **Lo comparten** SageMaker (`ml/train.py`), el Glue job y los tests; cualquier cambio afecta a los tres.
-- `glue/etl_job.py` + `glue/dq.py`: DQ → scoring con el último modelo `Approved` → Iceberg o `quarantine/` → `results/<job_run_id>.json`.
-- EventBridge (`SUCCEEDED` del job) → `lambda/handler.py` lee el resumen → `lambda/incident.py` arma el incidente → `incidents/<correlation_id>.json` (+ webhook opcional `SOBA_WEBHOOK_URL`).
-- `infra/`: Terraform, state local. `scripts/demo.py`: orquestación con boto3; lee nombres de `terraform output`.
+- `data_generator/generate.py`: 14 normal days (2026-11-30 to 2026-12-13) + scenarios S0 to S8 (S6-S8 are check-in) in 4 sets: 2026-12-14 to 2026-12-17, fixed seed.
+- `ml/features.py`: hourly features, training, scoring and the model finding. **Shared** by SageMaker (`ml/train.py`), the Glue job and the tests; any change affects all three.
+- `glue/etl_job.py` + `glue/dq.py`: DQ → scoring with the latest `Approved` model → Iceberg or `quarantine/` → `results/<job_run_id>.json`.
+- EventBridge (job `SUCCEEDED`) → `lambda/handler.py` reads the summary → `lambda/incident.py` builds the incident → `incidents/<correlation_id>.json` (+ optional webhook `SOBA_WEBHOOK_URL`).
+- `infra/`: Terraform, local state. `scripts/demo.py`: orchestration with boto3; reads names from `terraform output`.
 
-## Decisiones que no hay que deshacer sin hablarlo
+## Decisions not to undo without discussing them
 
-| Decisión | Por qué |
+| Decision | Why |
 | --- | --- |
-| scikit-learn 1.4.2 en tres lugares: `requirements-dev.txt`, `infra/variables.tf`, imagen SageMaker `1.4-2` en `scripts/demo.py` | El modelo se serializa con joblib; entrenar y hacer scoring con versiones distintas puede romperlo. Glue 6.0 (Python 3.13) no tiene wheel de 1.4.2 |
-| Glue 5.1 | Python 3.11; Anomaly Detection confirmado funcionando ahí |
-| Terraform, no CloudFormation | Decisión del usuario; sandbox efímero, state local |
-| `severity`: `high` solo si falla una rule estática (y cuarentena); `medium` si solo hay anomalías | Acordado con el usuario. S1 sale `medium` |
-| `DetectAnomalies` solo sobre `RowCount` | La completitud global de `flight_id` y la media de precio de S0 caen fuera del rango de la historia (falso positivo), y S4 movía la completitud |
-| Completitud de `flight_id` en `booking.*` como `Mean "booking_flight_id_complete"` | Glue 5.1 rechaza `CustomSQL` ("Rule Type: CustomSQL is not valid") |
-| `--JOB_RUN_ID` se lee de `sys.argv` | Glue lo reserva; pedirlo en `getResolvedOptions` falla con "conflicting option string" |
-| El pico de S4 no cambia la conversión a booking | Así S4 pasa todas las métricas de DQ y solo lo detecta el modelo (mensaje de la demo) |
-| Un Isolation Forest por proceso (`booking`, `checkin`) en el mismo bundle | Con un solo modelo, la falla de check-in de S6 quedaba diluida entre 5 features y no cruzaba el umbral |
-| Contexto DQ fijo `booking_events_dq` | La historia de Anomaly Detection cuelga de él; cambiarlo obliga a repetir el backfill |
-| Contrato JSON del incidente (`schema_version` 1.0) | Lo consume SOBA; cambios de campos se coordinan con ese equipo y suben `schema_version` |
+| scikit-learn 1.4.2 in three places: `requirements-dev.txt`, `infra/variables.tf`, SageMaker image `1.4-2` in `scripts/demo.py` | The model is serialized with joblib; training and scoring with different versions can break it. Glue 6.0 (Python 3.13) has no 1.4.2 wheel |
+| Glue 5.1 | Python 3.11; Anomaly Detection confirmed working there |
+| Terraform, not CloudFormation | The user's decision; ephemeral sandbox, local state |
+| `severity`: `high` only if a static rule fails (and quarantine); `medium` if there are only anomalies | Agreed with the user. S1 comes out `medium` |
+| `DetectAnomalies` only on `RowCount` | The global completeness of `flight_id` and the mean price of S0 fall outside the history's range (false positive), and S4 moved completeness |
+| `flight_id` completeness on `booking.*` as `Mean "booking_flight_id_complete"` | Glue 5.1 rejects `CustomSQL` ("Rule Type: CustomSQL is not valid") |
+| `--JOB_RUN_ID` is read from `sys.argv` | Glue reserves it; asking for it in `getResolvedOptions` fails with "conflicting option string" |
+| The S4 spike does not change the booking conversion | That way S4 passes every DQ metric and only the model detects it (the demo's message) |
+| One Isolation Forest per process (`booking`, `checkin`) in the same bundle | With a single model, the S6 check-in failure got diluted among 5 features and did not cross the threshold |
+| Fixed DQ context `booking_events_dq` | The Anomaly Detection history hangs off it; changing it forces a new backfill |
+| Incident JSON contract (`schema_version` 1.0) | SOBA consumes it; field changes are coordinated with that team and bump `schema_version` |
 
-## Trampas conocidas
+## Known pitfalls
 
-- **Historia de Data Quality:** una anomalía sin feedback queda como normal. `demo.py scenario` marca con `EXCLUDE` el perfil de DQ del run cuando falla `DetectAnomalies` (también `demo.py dq-feedback <run_id>`). Cada sesión de pruebas usa un juego de fechas distinto (`--date`).
-- **Límites del sandbox (Pluralsight AI sandbox):** sesión de 3 h, 3 training jobs, Glue 4 DPU y ~6 DPU-hours, 10 roles y 10 Lambdas, regiones `us-east-1`/`us-west-2`. Un run de Glue ≈ 2-3 min con 2 DPU.
-- `backfill.sh` salta días ya hechos (`SUCCEEDED` en modo backfill) y acepta `--training-job <nombre>` para reusar un entrenamiento y `--local-train` como plan B.
-- Glue tarda unos segundos en liberar un run (`ConcurrentRunsExceeded`); `demo.py` reintenta.
-- La Lambda puede tardar ~65 s en escribir el incidente; `demo.py` espera hasta 3 min.
-- Los resultados de DQ no aparecen en la pestaña de la tabla del catálogo (el job lee el CSV de S3): usar `aws glue list-data-quality-results`, `results/` o CloudWatch.
-- La documentación de AWS no lista qué versiones de Glue soportan Anomaly Detection en ETL; se verificó en la práctica con 5.1.
+- **Data Quality history:** an anomaly without feedback is kept as normal. `demo.py scenario` marks the run's DQ profile with `EXCLUDE` when `DetectAnomalies` fails (also `demo.py dq-feedback <run_id>`). Each test session uses a different set of dates (`--date`).
+- **Sandbox limits (Pluralsight AI sandbox):** 3 h session, 3 training jobs, Glue 4 DPU and ~6 DPU-hours, 10 roles and 10 Lambdas, regions `us-east-1`/`us-west-2`. A Glue run ≈ 2-3 min with 2 DPU.
+- `backfill.sh` skips days already done (`SUCCEEDED` in backfill mode) and accepts `--training-job <name>` to reuse a training run and `--local-train` as plan B.
+- Glue takes a few seconds to release a run (`ConcurrentRunsExceeded`); `demo.py` retries.
+- The Lambda can take ~65 s to write the incident; `demo.py` waits up to 3 min.
+- DQ results do not appear in the catalog table's tab (the job reads the CSV from S3): use `aws glue list-data-quality-results`, `results/` or CloudWatch.
+- The AWS documentation does not list which Glue versions support Anomaly Detection in ETL; it was verified in practice on 5.1.
 
-## Entorno Windows de esta máquina
+## Windows environment on this machine
 
-- Shell principal PowerShell; los `.sh` corren en Git Bash (`.gitattributes` fuerza LF).
-- `aws` y `terraform` pueden no estar en el PATH de la sesión de Claude: `C:\Users\<usuario>\AppData\Local\Programs\Amazon\AWSCLIV2\aws.exe` y `C:\Program Files\terraform_1.17.3_windows_amd64\terraform.exe`. En Git Bash: `export PATH="$PATH:/c/Users/<usuario>/AppData/Local/Programs/Amazon/AWSCLIV2:/c/Program Files/terraform_1.17.3_windows_amd64"`.
-- En Git Bash, rutas como `/aws/lambda/...` se convierten en rutas de Windows: anteponer `MSYS_NO_PATHCONV=1`.
-- Python del venv: `.venv/Scripts/python`. Para salida con acentos: `PYTHONIOENCODING=utf-8`.
+- Main shell is PowerShell; the `.sh` files run in Git Bash (`.gitattributes` forces LF).
+- `aws` and `terraform` may not be on the PATH of Claude's session: `C:\Users\<user>\AppData\Local\Programs\Amazon\AWSCLIV2\aws.exe` and `C:\Program Files\terraform_1.17.3_windows_amd64\terraform.exe`. In Git Bash: `export PATH="$PATH:/c/Users/<user>/AppData/Local/Programs/Amazon/AWSCLIV2:/c/Program Files/terraform_1.17.3_windows_amd64"`.
+- In Git Bash, paths such as `/aws/lambda/...` get converted to Windows paths: prefix with `MSYS_NO_PATHCONV=1`.
+- venv Python: `.venv/Scripts/python`. For output with accents: `PYTHONIOENCODING=utf-8`.
 
-## Fuera de alcance (otros equipos o siguiente fase)
+## Out of scope (other teams or next phase)
 
-Agente SOBA, ServiceNow, Elasticsearch, retraining automático y monitoreo de drift.
+SOBA agent, ServiceNow, Elasticsearch, automatic retraining and drift monitoring.

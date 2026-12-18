@@ -6,7 +6,7 @@ import features as F
 
 
 def rows(*events):
-    """events: (hora, event.type, results_count)"""
+    """events: (hour, event.type, results_count)"""
     return pd.DataFrame([{"timestamp": f"12/14/2026, {h % 12 or 12}:05:00 {'AM' if h < 12 else 'PM'}",
                           "event.type": t, "event.id": f"{t}-{i}", "results_count": rc,
                           "origin": "New York (JFK)", "destination": "Los Angeles (LAX)"}
@@ -32,8 +32,8 @@ def test_checkin_features_values():
     df = F.normalize(rows(*[(10, "checkin.started", "")] * 5, (10, "checkin.failed", ""),
                           *[(10, "checkin.completed", "")] * 5, *[(10, "checkin.boarding_pass_issued", "")] * 3))
     f = F.hourly_features(df).iloc[0]
-    assert f["ci_fail_rate"] == pytest.approx(1 / 10)       # fallas / (iniciados + 5)
-    assert f["ci_bp_gap"] == pytest.approx(2 / 10)          # completados sin pase / (completados + 5)
+    assert f["ci_fail_rate"] == pytest.approx(1 / 10)       # failures / (started + 5)
+    assert f["ci_bp_gap"] == pytest.approx(2 / 10)          # completed without a pass / (completed + 5)
 
 
 def test_one_detector_per_process(bundle):
@@ -60,7 +60,7 @@ def test_s4_flags_afternoon_on_jfk_lax(read, bundle):
     assert f["reason"] in ("unav_count", "unav_rate")
     assert f["top_route"] == "JFK-LAX"
     assert f["model_version"] == 1
-    assert f["detector"] == "booking" and "process" not in f  # sin campos de check-in
+    assert f["detector"] == "booking" and "process" not in f  # no check-in fields
     assert 0 < len(f["sample"]) <= F.SAMPLE_SIZE
     assert all(s["event_id"].startswith("booking.seats_unavailable-") for s in f["sample"])
 
@@ -86,12 +86,12 @@ def test_s7_flags_missing_boarding_pass_on_app(read, bundle):
     assert f["anomalous_windows"] == ["15:00", "16:00", "17:00", "18:00"]
     assert f["reason"] == "ci_bp_gap"
     assert f["top_reason"] == "BOARDING_PASS_NOT_ISSUED" and f["top_channel"] == "app"
-    assert f["top_origin"] is None  # la falla es del canal, no de un aeropuerto
+    assert f["top_origin"] is None  # the failure belongs to the channel, not an airport
     assert all(s["event_id"].startswith("checkin.completed-") for s in f["sample"])
 
 
 def test_finding_handles_spark_nulls(read, bundle):
-    """En Glue los vacíos del CSV llegan como null, no como cadena vacía."""
+    """In Glue, empty CSV values arrive as null, not as an empty string."""
     df = read("S6").replace("", None)
     assert F.model_finding(F.normalize(df), bundle)["top_reason"] == "DOC_VALIDATION"
 

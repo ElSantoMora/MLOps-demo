@@ -1,19 +1,19 @@
 # scripts/
 
-Orquestación de la demo. Los `.sh` (Git Bash, LF) cargan `_common.sh` (perfil `sandbox`, Python del venv, verificación de identidad) y llaman a `demo.py`, que usa boto3 y toma los nombres de `terraform -chdir=infra output -json`.
+Demo orchestration. The `.sh` files (Git Bash, LF) source `_common.sh` (profile from `AWS_PROFILE`, `sandbox` by default; venv Python; identity check) and call `demo.py`, which uses boto3 and takes the names from `terraform -chdir=infra output -json`.
 
-| Script | Qué hace | Crea recursos |
+| Script | What it does | Creates resources |
 | --- | --- | --- |
-| `deploy.sh` | `terraform init` + `apply` (pide "yes") | Sí |
-| `backfill.sh [--training-job N | --local-train]` | Sube datos, 14 runs de Glue en modo backfill, entrena y registra el modelo | Sí (runs, training job, model package) |
-| `run_scenario.sh S0..S8 [--date AAAA-MM-DD]` | Un run en modo scenario y muestra el incidente (espera hasta 3 min) | Sí (un run) |
-| `destroy.sh` | Borra model packages y `terraform destroy` (pide "yes") | Borra todo |
+| `deploy.sh` | `terraform init` + `apply` (asks for "yes") | Yes |
+| `backfill.sh [--training-job N | --local-train]` | Uploads data, 14 Glue runs in backfill mode, trains and registers the model | Yes (runs, training job, model package) |
+| `run_scenario.sh S0..S8 [--date YYYY-MM-DD]` | One run in scenario mode and shows the incident (waits up to 3 min) | Yes (one run) |
+| `destroy.sh` | Deletes model packages and runs `terraform destroy` (asks for "yes") | Deletes everything |
 
-`demo.py` también tiene `upload-data`, `train [--local | --job N]` y `purge-models`.
+`demo.py` also has `upload-data`, `train [--local | --job N]`, `purge-models` and `dq-feedback RUN_ID`.
 
-## Reglas
+## Rules
 
-- Todos crean o borran recursos: pedir confirmación al usuario antes de correrlos.
-- Los runs largos van en segundo plano, con log en el scratchpad, y se siguen con un monitor sobre los estados terminales (`SUCCEEDED|FAILED|STOPPED|TIMEOUT|Traceback`).
-- Orden de la demo: S0 → S1 → S4, una vez cada uno por backfill.
-- Imagen de SageMaker por región en `SKLEARN_IMAGE` (se puede forzar con la variable de entorno del mismo nombre).
+- All of them create or delete resources: ask the user for confirmation before running them.
+- Long runs go in the background, with a log in the scratchpad, and are followed with a monitor on the terminal states (`SUCCEEDED|FAILED|STOPPED|TIMEOUT|Traceback`).
+- Each scenario set (`--date`) runs once per environment; see the set assignment in `docs/demo_script.md`.
+- SageMaker image per region in `SKLEARN_IMAGE` (can be forced with the environment variable of the same name).

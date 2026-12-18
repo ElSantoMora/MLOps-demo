@@ -1,18 +1,18 @@
 # ml/
 
-Modelo custom: Isolation Forest sobre ventanas de 1 hora.
+Custom model: Isolation Forest over 1-hour windows.
 
-- `features.py`: **módulo compartido**. Lo importan `ml/train.py` (SageMaker), `glue/etl_job.py` (Terraform lo sube como `--extra-py-files`) y los tests. Solo puede depender de numpy, pandas y scikit-learn: Glue no tiene otras librerías instaladas.
-  - `normalize()` acepta columnas con punto o con guion bajo y agrega `hour`.
-  - `hourly_features()` → `unav_count`, `unav_rate` (`seats_unavailable` / (pagos + 5)), `zero_rate` (búsquedas sin resultados / (búsquedas + 5)), `ci_fail_rate` (fallas / (check-ins iniciados + 5)), `ci_bp_gap` (completados sin pase / (completados + 5)).
-- `DETECTORS`: un Isolation Forest por proceso (`booking`, `checkin`). El bundle guarda `detectors[nombre]` con modelo, umbral y features. `COLUMNS` son las columnas que el Glue job pasa a pandas.
-  - `train()` devuelve un *bundle* dict: modelo, umbral (percentil 2 del score de entrenamiento), medias y desviaciones para elegir la feature que más se desvía, versión de scikit-learn y métricas.
-  - `model_finding()` devuelve el hallazgo del contrato con SOBA o `None`: el del detector más alejado de su umbral. Los hallazgos de check-in agregan `process`, `top_reason`, `top_channel`, `top_origin` (≥60%) y pasajeros/vuelos afectados. Solo hay incidente con 2 o más horas seguidas marcadas. `top_route` solo si una ruta concentra ≥30% de los eventos.
-- `train.py`: script mode de SageMaker (lee `SM_CHANNEL_TRAIN`, escribe `model.joblib` y `metrics.json` en `SM_MODEL_DIR`) y también corre en local. Las métricas se imprimen como `metric nombre=valor` para las `MetricDefinitions` de `scripts/demo.py`.
+- `features.py`: **shared module**. Imported by `ml/train.py` (SageMaker), `glue/etl_job.py` (Terraform uploads it as `--extra-py-files`) and the tests. It may only depend on numpy, pandas and scikit-learn: Glue has no other libraries installed.
+  - `normalize()` accepts dotted or underscored columns and adds `hour`.
+  - `hourly_features()` → `unav_count`, `unav_rate` (`seats_unavailable` / (payments + 5)), `zero_rate` (searches with no results / (searches + 5)), `ci_fail_rate` (failures / (check-ins started + 5)), `ci_bp_gap` (completed without a pass / (completed + 5)).
+- `DETECTORS`: one Isolation Forest per process (`booking`, `checkin`). The bundle stores `detectors[name]` with model, threshold and features. `COLUMNS` are the columns the Glue job passes to pandas.
+  - `train()` returns a *bundle* dict: model, threshold (2nd percentile of the training score), means and standard deviations to pick the feature that deviates the most, scikit-learn version and metrics.
+  - `model_finding()` returns the SOBA contract finding or `None`: the one from the detector furthest from its threshold. Check-in findings add `process`, `top_reason`, `top_channel`, `top_origin` (≥60%) and affected passengers/flights. An incident only happens with 2 or more consecutive flagged hours. `top_route` only if one route accounts for ≥30% of the events.
+- `train.py`: SageMaker script mode (reads `SM_CHANNEL_TRAIN`, writes `model.joblib` and `metrics.json` to `SM_MODEL_DIR`); it also runs locally. Metrics are printed as `metric name=value` for the `MetricDefinitions` in `scripts/demo.py`.
 
-## Reglas
+## Rules
 
-- scikit-learn 1.4.2 fijado (ver CLAUDE.md raíz). Si cambia, cambia en los tres lugares y se reentrena.
-- El bundle se serializa con joblib dentro de `model.tar.gz`; el Glue job espera el archivo `model.joblib` en la raíz del tar.
-- Si cambias features o umbral: corre `check_detection.py` con varias seeds (`generate.py --seed 1/2/3 --out <tmp>`) y los tests. La calibración se hizo contra estos mismos escenarios; con datos reales hay que recalibrar.
-- Cambios en las claves del hallazgo afectan el contrato JSON con SOBA.
+- scikit-learn 1.4.2 pinned (see the root CLAUDE.md). If it changes, it changes in all three places and the model is retrained.
+- The bundle is serialized with joblib inside `model.tar.gz`; the Glue job expects the `model.joblib` file at the root of the tar.
+- If you change features or the threshold: run `check_detection.py` with several seeds (`generate.py --seed 1/2/3 --out <tmp>`) and the tests. The calibration was done against these same scenarios; with real data it has to be recalibrated.
+- Changes to the finding's keys affect the JSON contract with SOBA.

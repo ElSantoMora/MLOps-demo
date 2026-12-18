@@ -1,10 +1,10 @@
-"""Lambda: recibe el evento SUCCEEDED del Glue job, lee su resumen y publica el incidente.
+"""Lambda: receives the Glue job's SUCCEEDED event, reads its summary and publishes the incident.
 
-Variables de entorno:
-  BUCKET            bucket del lakehouse (obligatoria)
+Environment variables:
+  BUCKET            lakehouse bucket (required)
   RESULTS_PREFIX    default "results/"
   INCIDENTS_PREFIX  default "incidents/"
-  SOBA_WEBHOOK_URL  opcional; si existe, el incidente también se envía por HTTP POST
+  SOBA_WEBHOOK_URL  optional; if set, the incident is also sent by HTTP POST
 """
 import json
 import logging
@@ -22,7 +22,7 @@ s3 = boto3.client("s3")
 
 
 def jlog(level, msg, **fields):
-    """Logs estructurados en JSON; todos llevan correlation_id cuando existe."""
+    """Structured JSON logs; all of them carry correlation_id when there is one."""
     log.log(level, json.dumps({"msg": msg, "component": "incident-lambda", **fields}, default=str))
 
 
@@ -32,7 +32,7 @@ def post_webhook(url, body, correlation_id):
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
             jlog(logging.INFO, "webhook enviado", correlation_id=correlation_id, status=resp.status)
-    except Exception as exc:  # el incidente ya quedó en S3; no se reintenta aquí
+    except Exception as exc:  # the incident is already in S3; no retry here
         jlog(logging.ERROR, "webhook falló", correlation_id=correlation_id, error=str(exc))
 
 

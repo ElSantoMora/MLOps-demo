@@ -1,103 +1,106 @@
-# MLOps-demo: detección de anomalías en AWS
+# MLOps-demo: anomaly detection on AWS
 
-POC que detecta anomalías en datos ficticios de una aerolínea y genera un incidente estructurado (JSON) para que un agente LLM (SOBA) abra el ticket. El diseño completo, las decisiones y el calendario están en [docs/plan.md](docs/plan.md). El paso a paso para presentarla está en [docs/guion_demo.md](docs/guion_demo.md).
+A proof of concept (POC) that detects anomalies in synthetic airline data and produces a structured incident (JSON) so that an LLM agent (SOBA) can open the ticket. The full design, decisions and timeline are in [docs/plan.md](docs/plan.md). The step-by-step presentation script is in [docs/demo_script.md](docs/demo_script.md).
 
-**Mensaje para el cliente:** las *rules* de Data Quality detectan si el batch llegó mal (por ejemplo, incompleto); el *modelo* detecta comportamientos raros que pasan todas las rules (por ejemplo, un pico de asientos no disponibles en una ruta).
+**Message for the client:** Data Quality *rules* detect whether the batch arrived broken (for example, incomplete); the *model* detects unusual behavior that passes every rule (for example, a spike of unavailable seats on one route, or passengers who cannot complete check-in).
 
-## Cómo funciona
+## How it works
 
-Cada día llega un CSV de eventos (búsquedas, bookings, pagos). Un Glue job lo valida con **Glue Data Quality**, lo puntúa con un **Isolation Forest** registrado en **SageMaker Model Registry**, lo guarda en un lakehouse **Iceberg** y deja un resumen. Cuando el job termina, **EventBridge** invoca una **Lambda** que convierte el resumen en un incidente con severidad.
+Every day a CSV of events arrives (searches, bookings, payments and check-in). A Glue job validates it with **Glue Data Quality**, scores it with an **Isolation Forest** registered in **SageMaker Model Registry**, stores it in an **Iceberg** lakehouse and writes a summary. When the job finishes, **EventBridge** invokes a **Lambda** that turns the summary into an incident with a severity.
 
 ```mermaid
 flowchart LR
-    GEN["Generador<br/>data_generator/"] -->|CSV por día| RAW[("S3 raw/")]
+    GEN["Generator<br/>data_generator/"] -->|CSV per day| RAW[("S3 raw/")]
     RAW --> GLUE["Glue ETL job<br/>mlops-demo-etl"]
-    subgraph GLUE_STEPS [Dentro del Glue job]
+    subgraph GLUE_STEPS [Inside the Glue job]
         DQ["Glue Data Quality<br/>rules + DetectAnomalies"]
         SCORE["Scoring<br/>Isolation Forest"]
     end
     GLUE --- DQ
     GLUE --- SCORE
-    REG["SageMaker<br/>Model Registry"] -->|última versión Approved| SCORE
-    GLUE -->|pasa las rules| ICE[("Iceberg<br/>mlops_demo.booking_events")]
-    GLUE -->|falla una rule| QUA[("S3 quarantine/")]
-    GLUE -->|siempre| RES[("S3 results/run.json")]
+    REG["SageMaker<br/>Model Registry"] -->|latest Approved version| SCORE
+    GLUE -->|passes the rules| ICE[("Iceberg<br/>mlops_demo.booking_events")]
+    GLUE -->|a rule fails| QUA[("S3 quarantine/")]
+    GLUE -->|always| RES[("S3 results/run.json")]
     GLUE -->|SUCCEEDED| EB["EventBridge"]
     EB --> LAMBDA["Lambda<br/>mlops-demo-incident"]
     RES --> LAMBDA
     LAMBDA --> INC[("S3 incidents/")]
-    LAMBDA -.->|si SOBA_WEBHOOK_URL| SOBA["SOBA → ServiceNow<br/>(otro equipo)"]
-    GLUE & LAMBDA -.->|logs JSON con correlation_id| CW["CloudWatch Logs<br/>→ Elasticsearch (otro equipo)"]
+    LAMBDA -.->|if SOBA_WEBHOOK_URL| SOBA["SOBA → ServiceNow<br/>(another team)"]
+    GLUE & LAMBDA -.->|JSON logs with correlation_id| CW["CloudWatch Logs<br/>→ Elasticsearch (another team)"]
 ```
 
-El modelo se entrena aparte, una vez por ambiente:
+The model is trained separately, once per environment:
 
 ```mermaid
 flowchart LR
-    BASE[("S3 raw/baseline/<br/>14 días normales")] --> TJ["SageMaker training job<br/>scikit-learn 1.4-2"]
+    BASE[("S3 raw/baseline/<br/>14 normal days")] --> TJ["SageMaker training job<br/>scikit-learn 1.4-2"]
     TJ -->|model.tar.gz| MOD[("S3 models/")]
-    MOD --> PKG["Model Registry<br/>mlops-demo-isolation-forest<br/>versión N, Approved"]
+    MOD --> PKG["Model Registry<br/>mlops-demo-isolation-forest<br/>version N, Approved"]
     PKG --> GLUE["Glue job (scoring)"]
 ```
 
-### Qué detecta cada parte
+### What each part detects
 
-| Detector | Qué revisa | Si falla |
+| Detector | What it checks | If it fails |
 | --- | --- | --- |
-| Rules estáticas | `event_id` completo y único, `flight_id` presente en ≥95% de los eventos `booking.*`, media de `total_price` entre 100 y 1000 | Severidad `high` y el batch va a `quarantine/` |
-| `DetectAnomalies "RowCount"` | Número de filas contra la historia de días anteriores (modo FIXED) | Severidad `medium` |
-| Isolation Forest | Por hora: `unav_count`, `unav_rate` y `zero_rate`; incidente si hay 2 o más horas seguidas marcadas | Severidad `medium` |
+| Static rules | `event_id` complete and unique; `flight_id` present in ≥95% of `booking.*` events; mean `total_price` between 100 and 1000; every boarding pass has a completed check-in; every check-in starts between 24 h and 1 h before departure | Severity `high` and the batch goes to `quarantine/` |
+| `DetectAnomalies "RowCount"` | Row count against the history of previous days (FIXED mode) | Severity `medium` |
+| Isolation Forest, `booking` detector | Per hour: `unav_count`, `unav_rate` and `zero_rate` | Severity `medium` |
+| Isolation Forest, `checkin` detector | Per hour: `ci_fail_rate` and `ci_bp_gap` | Severity `medium` |
 
-### Escenarios
+The model raises an incident when 2 or more consecutive hours are flagged.
 
-Hay 14 días normales (historia) y nueve escenarios del día siguiente (2026-12-14). La demo del lunes 14 usó S0, S1 y S4. El 17 de diciembre se validaron los nueve (S0 a S8, juego 2026-12-14) en la cuenta permanente; hay tres juegos más (2026-12-15 a 2026-12-17) para las siguientes sesiones (`run_scenario.sh S4 --date 2026-12-15`).
+### Scenarios
 
-| ID | Inyección | Lo detecta | Resultado validado en AWS |
+There are 14 normal days (history) and nine scenarios for the following day (2026-12-14). The partial demo on Monday the 14th used S0, S1 and S4. On December 17 all nine (S0 to S8, set 2026-12-14) were validated in the permanent account; there are three more sets (2026-12-15 to 2026-12-17) for the next sessions (`run_scenario.sh S4 --date 2026-12-15`). Run IDs and links for the validated set are in [docs/demo_runs.md](docs/demo_runs.md).
+
+| ID | Injection | Detected by | Result validated on AWS |
 | --- | --- | --- | --- |
-| S0 | Ninguna | Nadie | Sin incidente |
-| S1 | El archivo se corta: llegan las primeras horas (~40% de las filas) | `DetectAnomalies "RowCount"` | Incidente `medium` ("RowCount of 3500.0 is lower than the detected lower bound of 8525.0"); el run se excluye de la historia con feedback |
-| S2 | 30% de bookings sin `flight_id` | Rule de completitud | Incidente `high` + cuarentena |
-| S3 | `total_price` x18 en el 30% | Rule de media de precio | Incidente `high` + cuarentena |
-| S4 | Pico de `seats_unavailable` en JFK-LAX, 13:00 a 17:00 | Modelo | Incidente `medium`, horas 13 a 16 |
-| S5 | Pico de búsquedas sin resultados, 09:00 a 12:00 | Modelo | Incidente `medium`, horas 9 a 11 |
-| S6 | Check-in de vuelos desde MEX falla por `DOC_VALIDATION`, 10:00 a 14:00 | Modelo (detector de check-in) | Incidente `medium`, horas 10 a 13; `DOC_VALIDATION`, MEX, 91 pasajeros, 7 vuelos |
-| S7 | La app no emite el pase de abordar, 15:00 a 19:00 | Modelo (detector de check-in) | Incidente `medium`, horas 15 a 18; canal app, 127 pasajeros, 13 vuelos |
-| S8 | 4% de pases de abordar sin check-in completado | Rule `checkin_bp_has_checkin` | Incidente `high` + cuarentena |
+| S0 | None | Nothing | No incident |
+| S1 | The file is cut off: only the first hours arrive (~40% of the rows) | `DetectAnomalies "RowCount"` | `medium` incident ("RowCount of 3500.0 is lower than the detected lower bound of 8525.0"); the run is excluded from the history through feedback |
+| S2 | 30% of bookings without `flight_id` | Completeness rule | `high` incident + quarantine |
+| S3 | `total_price` x18 in 30% of rows | Mean price rule | `high` incident + quarantine |
+| S4 | Spike of `seats_unavailable` on JFK-LAX, 13:00 to 17:00 | Model | `medium` incident, hours 13 to 16 |
+| S5 | Spike of searches with no results, 09:00 to 12:00 | Model | `medium` incident, hours 9 to 11 |
+| S6 | Check-in for flights from MEX fails with `DOC_VALIDATION`, 10:00 to 14:00 | Model (check-in detector) | `medium` incident, hours 10 to 13; `DOC_VALIDATION`, MEX, 91 passengers, 7 flights |
+| S7 | The app does not issue the boarding pass, 15:00 to 19:00 | Model (check-in detector) | `medium` incident, hours 15 to 18; app channel, 127 passengers, 13 flights |
+| S8 | 4% of boarding passes without a completed check-in | Rule `checkin_bp_has_checkin` | `high` incident + quarantine |
 
-## Servicios desplegados
+## Deployed services
 
-Todo se crea con Terraform en `infra/` (región `us-east-1`, prefijo `mlops-demo`, perfil `sandbox`).
+Everything is created with Terraform in `infra/` (region `us-east-1`, prefix `mlops-demo`; profile `sandbox` or `poc-airlines` depending on the workspace).
 
-| Servicio | Recurso | Para qué |
+| Service | Resource | Purpose |
 | --- | --- | --- |
-| S3 | `mlops-demo-<cuenta>-us-east-1` | Datos, código, lakehouse, resultados e incidentes |
-| Glue Data Catalog | Base `mlops_demo`, tabla Iceberg `booking_events` (la crea el job) | Lakehouse |
-| Glue | Job `mlops-demo-etl` (Glue 5.1, 2 workers G.1X) | Data Quality, scoring, escritura |
-| SageMaker | Model Package Group `mlops-demo-isolation-forest` | Versiones del modelo |
-| SageMaker | Training jobs `mlops-demo-train-*` (los crea `backfill.sh`) | Entrenamiento |
-| EventBridge | Regla `mlops-demo-glue-succeeded` | Dispara la Lambda cuando el job termina bien |
-| Lambda | `mlops-demo-incident` (Python 3.12) | Arma el JSON de incidente |
-| CloudWatch Logs | `/aws-glue/jobs/output`, `/aws/lambda/mlops-demo-incident` | Logs estructurados |
-| IAM | Roles `mlops-demo-glue`, `mlops-demo-incident-lambda`, `mlops-demo-sagemaker` | Permisos mínimos |
+| S3 | `mlops-demo-<account>-us-east-1` | Data, code, lakehouse, results and incidents |
+| Glue Data Catalog | Database `mlops_demo`, Iceberg table `booking_events` (created by the job) | Lakehouse |
+| Glue | Job `mlops-demo-etl` (Glue 5.1, 2 G.1X workers) | Data Quality, scoring, writing |
+| SageMaker | Model Package Group `mlops-demo-isolation-forest` | Model versions |
+| SageMaker | Training jobs `mlops-demo-train-*` (created by `backfill.sh`) | Training |
+| EventBridge | Rule `mlops-demo-glue-succeeded` | Triggers the Lambda when the job succeeds |
+| Lambda | `mlops-demo-incident` (Python 3.12) | Builds the incident JSON |
+| CloudWatch Logs | `/aws-glue/jobs/output`, `/aws/lambda/mlops-demo-incident` | Structured logs |
+| IAM | Roles `mlops-demo-glue`, `mlops-demo-incident-lambda`, `mlops-demo-sagemaker` | Least-privilege permissions |
 
-### Contenido del bucket
+### Bucket contents
 
-| Prefijo | Qué hay |
+| Prefix | Contents |
 | --- | --- |
-| `raw/baseline/`, `raw/scenarios/` | CSV de entrada |
-| `scripts/glue/` | `etl_job.py`, `dq.py`, `features.py` (los sube Terraform) |
-| `code/` | Código del training job |
-| `models/` | Artefactos `model.tar.gz` y métricas |
-| `lakehouse/` | Datos y metadata de Iceberg |
-| `results/<job_run_id>.json` | Resumen de cada run del Glue job |
-| `incidents/<correlation_id>.json` | Incidentes |
-| `quarantine/<fecha>/<run>/` | Batches que fallaron una rule |
+| `raw/baseline/`, `raw/scenarios/` | Input CSV files |
+| `scripts/glue/` | `etl_job.py`, `dq.py`, `features.py` (uploaded by Terraform) |
+| `code/` | Training job code |
+| `models/` | `model.tar.gz` artifacts and metrics |
+| `lakehouse/` | Iceberg data and metadata |
+| `results/<job_run_id>.json` | Summary of each Glue job run |
+| `incidents/<correlation_id>.json` | Incidents |
+| `quarantine/<date>/<run>/` | Batches that failed a rule |
 
-## Ejemplos de incidentes
+## Incident examples
 
-Ambos son salidas reales de la demo en el sandbox. El contrato completo está en [docs/plan.md](docs/plan.md#contrato-de-integración-con-soba-propuesta).
+Both are real outputs from the sandbox demo. The full contract is in [docs/plan.md](docs/plan.md#integration-contract-with-soba-proposal).
 
-**S1, carga incompleta (lo detecta Data Quality):**
+**S1, incomplete load (detected by Data Quality):**
 
 ```json
 {
@@ -118,7 +121,7 @@ Ambos son salidas reales de la demo en el sandbox. El contrato completo está en
 }
 ```
 
-**S4, asientos no disponibles (lo detecta el modelo):**
+**S4, unavailable seats (detected by the model):**
 
 ```json
 {
@@ -147,99 +150,101 @@ Ambos son salidas reales de la demo en el sandbox. El contrato completo está en
 }
 ```
 
-- `severity`: `high` si falla una rule estática (`source: glue_dq_rule`); `medium` si solo hay anomalías (`glue_dq_anomaly` o `isolation_forest`). La calcula la Lambda con reglas fijas, no el LLM.
-- `correlation_id`: `<dataset>-<fecha>-<escenario>-<últimos 8 del job run>`. Aparece en todos los logs y sirve para no duplicar tickets.
-- `sample`: hasta 5 eventos de las horas marcadas.
+- `severity`: `high` if a static rule fails (`source: glue_dq_rule`); `medium` if there are only anomalies (`glue_dq_anomaly` or `isolation_forest`). The Lambda computes it with fixed rules, not the LLM.
+- `correlation_id`: `<dataset>-<date>-<scenario>-<last 8 characters of the job run>`. It appears in every log and prevents duplicate tickets.
+- `sample`: up to 5 events from the flagged hours.
+- Check-in findings add optional fields: `process`, `top_reason`, `top_channel`, `top_origin`, `affected_passengers` and `affected_flights`.
 
-## Cómo correr la demo
+## How to run the demo
 
-Requisitos: Python 3.11, AWS CLI v2 con el perfil `sandbox`, Terraform ≥ 1.6 y Git Bash (Windows) o bash.
+Requirements: Python 3.11, AWS CLI v2 with the `sandbox` profile (or `poc-airlines`), Terraform ≥ 1.6 and Git Bash (Windows) or bash.
 
 ```bash
-# Entorno local y pruebas
+# Local environment and tests
 python -m venv .venv
-.venv/Scripts/python -m pip install -r requirements-dev.txt   # en Linux/Mac: .venv/bin/python
+.venv/Scripts/python -m pip install -r requirements-dev.txt   # on Linux/Mac: .venv/bin/python
 .venv/Scripts/python -m pytest
 
-# Validar credenciales del sandbox
+# Validate the sandbox credentials
 aws sts get-caller-identity --profile sandbox
 
-# Demo en AWS (Git Bash)
-scripts/deploy.sh            # terraform apply; pide "yes"
-scripts/backfill.sh          # historia de DQ (14 runs) + entrenamiento y registro, ~45 min
-scripts/run_scenario.sh S0   # luego S1 y S4
-scripts/destroy.sh           # borra model packages y luego terraform destroy; pide "yes"
+# Demo on AWS (Git Bash)
+scripts/deploy.sh            # terraform apply; asks for "yes"
+scripts/backfill.sh          # DQ history (14 runs) + training and registration, ~45 min
+scripts/run_scenario.sh S0   # then S1 and S4; add --date 2026-12-15 for another scenario set
+scripts/destroy.sh           # deletes the model packages, then terraform destroy; asks for "yes"
 ```
 
-Importante:
+Important:
 
-- **Cada escenario se corre una sola vez por backfill.** Una anomalía sin feedback entra a la historia de Data Quality como valor normal. Para repetir la demo con resultados limpios: sesión nueva del sandbox, `deploy.sh` y `backfill.sh`.
-- El sandbox de Pluralsight dura 3 horas y se borra. Correr el backfill al menos 1 hora antes de la demo.
-- `backfill.sh` salta los días que ya terminaron bien, así que se puede reanudar. Para no gastar otro training job (el sandbox permite 3): `scripts/backfill.sh --training-job <nombre>`. Plan B sin SageMaker: `scripts/backfill.sh --local-train`.
-- La Lambda puede tardar hasta ~1 minuto en escribir el incidente después de que el job termina.
+- **Each scenario set runs only once per environment.** An anomaly without feedback enters the Data Quality history as a normal value. `demo.py` marks the anomalous run as `EXCLUDE`, and each test session uses a different set of dates (`--date`).
+- The Pluralsight sandbox lasts 3 hours and is then deleted. Run the backfill at least 1 hour before the demo. In the permanent account `poc-airlines` the history and the model are already in place.
+- `backfill.sh` skips days that already succeeded, so it can be resumed. To avoid spending another training job (the sandbox allows 3): `scripts/backfill.sh --training-job <name>`. Plan B without SageMaker: `scripts/backfill.sh --local-train`.
+- The Lambda can take up to ~1 minute to write the incident after the job finishes.
 
-## Dónde ver las salidas
+## Where to see the outputs
 
-### En la consola de AWS (us-east-1)
+### In the AWS console (us-east-1)
 
-| Qué | Dónde |
+| What | Where |
 | --- | --- |
-| Runs del job, duración y errores | AWS Glue → ETL jobs → `mlops-demo-etl` → Runs |
-| Logs del Glue job | CloudWatch → Log groups → `/aws-glue/jobs/output` (buscar `correlation_id`) y `/aws-glue/jobs/error` |
-| Métricas de Data Quality | CloudWatch → Metrics (namespace de Glue Data Quality) |
-| Resúmenes, incidentes y cuarentena | S3 → bucket `mlops-demo-<cuenta>-us-east-1` → `results/`, `incidents/`, `quarantine/` |
-| Lakehouse | Athena → base `mlops_demo` → `select scenario, count(*) from booking_events group by 1` |
-| Modelo | SageMaker → Model registry → `mlops-demo-isolation-forest` (métricas y metadata en cada versión) |
-| Entrenamiento | SageMaker → Training jobs → `mlops-demo-train-*` |
-| Lambda | Lambda → `mlops-demo-incident` → Monitor → logs de CloudWatch |
-| Disparador | EventBridge → Rules → `mlops-demo-glue-succeeded` |
+| Job runs, duration and errors | AWS Glue → ETL jobs → `mlops-demo-etl` → Runs |
+| Data Quality results of a run | The run → **Data quality** tab |
+| Glue job logs | CloudWatch → Log groups → `/aws-glue/jobs/output` (search for `correlation_id`) and `/aws-glue/jobs/error` |
+| Data Quality metrics | CloudWatch → Metrics (Glue Data Quality namespace) |
+| Summaries, incidents and quarantine | S3 → bucket `mlops-demo-<account>-us-east-1` → `results/`, `incidents/`, `quarantine/` |
+| Lakehouse | Athena → database `mlops_demo` → `select scenario, count(*) from booking_events group by 1` |
+| Model | SageMaker → Model registry → `mlops-demo-isolation-forest` (metrics and metadata on each version; requires Studio, otherwise use the CLI below) |
+| Training | SageMaker → Training jobs → `mlops-demo-train-*` (Metrics tab) |
+| Lambda | Lambda → `mlops-demo-incident` → Monitor → CloudWatch logs |
+| Trigger | EventBridge → Rules → `mlops-demo-glue-succeeded` |
 
-> Los resultados de Data Quality **no** aparecen en la pestaña "Data quality" de la tabla del Data Catalog: el job lee el CSV de S3, no una tabla del catálogo, así que los resultados quedan ligados al job y al contexto `booking_events_dq`. Se consultan con la CLI (abajo), en `results/` o en CloudWatch.
+> Data Quality results do **not** appear in the "Data quality" tab of the Data Catalog table: the job reads the CSV from S3, not a catalog table, so the results are tied to the job and to the context `booking_events_dq`. Query them with the CLI (below), in `results/` or in CloudWatch. The model results are not part of Data Quality either: they are in the `model` section of `results/<job_run_id>.json`, in the incident and in the `scoring` log line.
 
-### Con AWS CLI
+### With the AWS CLI
 
-En Git Bash, anteponer `MSYS_NO_PATHCONV=1` a los comandos que llevan rutas como `/aws-glue/...`; si no, Git Bash las convierte en rutas de Windows.
+In Git Bash, prefix commands that contain paths such as `/aws-glue/...` with `MSYS_NO_PATHCONV=1`; otherwise Git Bash turns them into Windows paths.
 
 ```bash
 B=mlops-demo-$(aws sts get-caller-identity --profile sandbox --query Account --output text)-us-east-1
 
-# Runs del Glue job
+# Glue job runs
 aws glue get-job-runs --profile sandbox --job-name mlops-demo-etl \
   --query 'JobRuns[].[StartedOn,JobRunState,ExecutionTime,Arguments."--SCENARIO"]' --output table
 
-# Resultados de Data Quality publicados en Glue
+# Data Quality results published in Glue
 aws glue list-data-quality-results --profile sandbox --query 'Results[].[StartedOn,JobRunId,ResultId]' --output table
 aws glue get-data-quality-result --profile sandbox --result-id <ResultId>
 
-# Resumen de un run e incidentes
+# Run summary and incidents
 aws s3 ls s3://$B/results/ --profile sandbox
 aws s3 cp s3://$B/results/<job_run_id>.json - --profile sandbox
 aws s3 ls s3://$B/incidents/ --profile sandbox
 aws s3 cp s3://$B/incidents/<correlation_id>.json - --profile sandbox
 
-# Logs de la Lambda (todos llevan correlation_id)
+# Lambda logs (all of them carry correlation_id); the log message text is still in Spanish
 MSYS_NO_PATHCONV=1 aws logs filter-log-events --profile sandbox \
   --log-group-name /aws/lambda/mlops-demo-incident --filter-pattern '"incidente generado"' \
   --query 'events[].message' --output text
 
-# Versiones del modelo
+# Model versions
 aws sagemaker list-model-packages --profile sandbox --model-package-group-name mlops-demo-isolation-forest \
   --query 'ModelPackageSummaryList[].[ModelPackageVersion,ModelApprovalStatus,CreationTime]' --output table
 ```
 
-## Estructura del repo
+## Repository layout
 
-| Carpeta | Contenido |
+| Folder | Contents |
 | --- | --- |
-| `data_generator/` | Datos sintéticos (14 días + escenarios S0 a S8) y prueba local del modelo |
-| `ml/` | Features, entrenamiento y scoring del Isolation Forest (lo comparten SageMaker, Glue y los tests) |
-| `glue/` | Glue ETL job y reglas de Data Quality |
-| `lambda/` | Lambda que arma el JSON de incidente |
-| `infra/` | Terraform: bucket, Glue, Lambda, EventBridge, Model Registry y roles |
-| `scripts/` | `deploy.sh`, `backfill.sh`, `run_scenario.sh`, `destroy.sh` y `demo.py` (boto3) |
-| `tests/` | Pruebas con pytest (no tocan AWS) |
-| `docs/` | Plan, decisiones y contrato con SOBA |
+| `data_generator/` | Synthetic data (14 days + scenarios S0 to S8 in 4 date sets) and a local model check |
+| `ml/` | Features, training and scoring of the Isolation Forest (shared by SageMaker, Glue and the tests) |
+| `glue/` | Glue ETL job and Data Quality rules |
+| `lambda/` | Lambda that builds the incident JSON |
+| `infra/` | Terraform: bucket, Glue, Lambda, EventBridge, Model Registry and roles |
+| `scripts/` | `deploy.sh`, `backfill.sh`, `run_scenario.sh`, `destroy.sh` and `demo.py` (boto3) |
+| `tests/` | pytest tests (they do not touch AWS) |
+| `docs/` | Plan, decisions, SOBA contract, demo script and demo run references |
 
-Versiones fijadas: scikit-learn **1.4.2** debe ser igual en `requirements-dev.txt`, en `infra/variables.tf` (Glue) y en el contenedor de SageMaker `1.4-2`; si cambian por separado, el modelo puede no cargar.
+Pinned versions: scikit-learn **1.4.2** must match in `requirements-dev.txt`, in `infra/variables.tf` (Glue) and in the SageMaker container `1.4-2`; if they drift apart, the model may fail to load.
 
-Cada carpeta tiene un `CLAUDE.md` con el contexto para trabajar en ella con Claude Code.
+Each folder has a `CLAUDE.md` with the context needed to work on it with Claude Code.

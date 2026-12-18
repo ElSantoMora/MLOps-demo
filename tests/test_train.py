@@ -14,4 +14,4 @@ def test_train_script_writes_bundle_and_metrics(tmp_path, data_dir):
     metrics = json.loads((tmp_path / "metrics.json").read_text())
     assert bundle["sklearn_version"] == "1.4.2" == metrics["sklearn_version"]
     assert metrics["train_days"] == 14 and metrics["train_windows"] > 300
-    assert "metric threshold=" in out  # formato que lee MetricDefinitions en SageMaker
+    assert "metric threshold=" in out  # format read by MetricDefinitions in SageMaker

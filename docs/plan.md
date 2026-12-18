@@ -1,115 +1,115 @@
-# POC MLOps: detección de anomalías en AWS (Etapa 1)
+# MLOps POC: anomaly detection on AWS (Stage 1)
 
 Dec 12, 2026 · @Santiago
 
-## Objetivo y alcance
+## Goal and scope
 
-El lunes 14 de diciembre se muestra un flujo en AWS que detecta anomalías en datos ficticios de una aerolínea y genera un incidente estructurado. La presentación final es el 21 de diciembre.
+On Monday, December 14, we show a flow on AWS that detects anomalies in synthetic airline data and produces a structured incident. The final presentation is on December 21.
 
-| Dentro (nuestro equipo) | Fuera (otros compañeros) |
+| In scope (our team) | Out of scope (other teams) |
 | --- | --- |
-| Datos sintéticos y escenarios | Agentes LLM en SOBA |
-| Lakehouse en S3 (Iceberg) y Glue Data Catalog | Tickets en ServiceNow |
-| Reglas y Anomaly Detection con Glue Data Quality | Monitoreo de logs en Elasticsearch |
-| Modelo custom en SageMaker con Model Registry |  |
-| JSON de incidente, logs estructurados e IaC |  |
+| Synthetic data and scenarios | LLM agents in SOBA |
+| Lakehouse on S3 (Iceberg) and Glue Data Catalog | Tickets in ServiceNow |
+| Rules and Anomaly Detection with Glue Data Quality | Log monitoring in Elasticsearch |
+| Custom model in SageMaker with Model Registry |  |
+| Incident JSON, structured logs and IaC |  |
 
-Mensaje para el cliente: las reglas detectan si el batch llegó mal; el modelo detecta comportamientos raros, como un pico de asientos no disponibles, que pasan todas las reglas.
+Message for the client: the rules detect whether the batch arrived broken; the model detects unusual behavior, such as a spike of unavailable seats, that passes every rule.
 
-## Arquitectura
+## Architecture
 
 ```text
-Generador de datos (Python, S0 a S8)
-  -> S3 raw/ (un batch por día)
-  -> Glue ETL job: rules, Anomaly Detection y scoring con el modelo
-       -> Lakehouse Iceberg (Glue Data Catalog)
-  -> EventBridge (job en estado SUCCEEDED)
-  -> Lambda: arma el JSON de incidente y calcula severity
-  -> SOBA (agente LLM) -> ServiceNow        [otros compañeros]
+Data generator (Python, S0 to S8)
+  -> S3 raw/ (one batch per day)
+  -> Glue ETL job: rules, Anomaly Detection and scoring with the model
+       -> Iceberg lakehouse (Glue Data Catalog)
+  -> EventBridge (job in SUCCEEDED state)
+  -> Lambda: builds the incident JSON and computes severity
+  -> SOBA (LLM agent) -> ServiceNow        [other teams]
 
-SageMaker training (Isolation Forest) -> Model Registry (versión Approved) -> Glue ETL job
-Logs de Glue y Lambda -> CloudWatch Logs -> Elasticsearch   [otros compañeros]
+SageMaker training (Isolation Forest) -> Model Registry (Approved version) -> Glue ETL job
+Glue and Lambda logs -> CloudWatch Logs -> Elasticsearch   [other teams]
 ```
 
-El Glue job deja un resumen único; la Lambda lo convierte en un incidente para SOBA.
+The Glue job writes a single summary; the Lambda turns it into an incident for SOBA.
 
-## Datos y escenarios
+## Data and scenarios
 
-Los datos usan el esquema de eventos de `sftk-airlines-backend` con el que prueba el equipo de SOBA: un CSV por día, unos 3,000 eventos de búsqueda y reserva más unos 6,000 de check-in, seed fija.
+The data uses the event schema of `sftk-airlines-backend`, which the SOBA team tests with: one CSV per day, about 3,000 search and booking events plus about 6,000 check-in events, fixed seed.
 
-Columnas principales: `timestamp`, `event.type`, `event.id`, `origin`, `destination`, `results_count`, `total_price`, `flight_id`. En total son 28: las 25 del backend y 3 de check-in (`departure_time`, `checkin.channel`, `checkin.failure_reason`). El Glue job cambia los puntos por guion bajo (`event_type`).
+Main columns: `timestamp`, `event.type`, `event.id`, `origin`, `destination`, `results_count`, `total_price`, `flight_id`. There are 28 in total: the 25 from the backend and 3 for check-in (`departure_time`, `checkin.channel`, `checkin.failure_reason`). The Glue job replaces the dots with underscores (`event_type`).
 
-Hay 14 días normales como historia y nueve escenarios, cada uno una versión del día siguiente. Supuestos: 3% de pagos con `seats_unavailable` y 30% de búsquedas sin resultados.
+There are 14 normal days as history and nine scenarios, each one a version of the following day. Assumptions: 3% of payments end in `seats_unavailable` and 30% of searches return no results.
 
-### Check-in (agregado el 17 de diciembre)
+### Check-in (added on December 17)
 
-Motivo: el equipo pidió demostrar una falla que todo el mundo entienda ("sin check-in no se aborda"). Es una falla de **proceso de negocio**: el servicio responde, pero un grupo de pasajeros no puede completar el check-in, y el monitoreo técnico no lo ve. No había referencia en el backend, así que los eventos los definimos nosotros con el mismo esquema de bizevents.
+Reason: the team asked to demonstrate a failure that everyone understands ("no check-in, no boarding"). It is a **business process** failure: the service responds, but a group of passengers cannot complete check-in, and technical monitoring does not see it. There was no reference in the backend, so we defined the events ourselves with the same bizevents schema.
 
-- Eventos: `checkin.started` → `checkin.documents_validated` (solo vuelos internacionales) → `checkin.seat_confirmed` → `checkin.completed` → `checkin.boarding_pass_issued`; o `checkin.failed` con `checkin.failure_reason` (`DOC_VALIDATION`, `SEAT_UNAVAILABLE`, `TIMEOUT`, `PAYMENT_PENDING`).
-- Itinerario: un vuelo por ruta y día (mismo `flight_id` que las reservas), de 110 a 160 pasajeros, salida entre 06:00 y 22:45. A las 8 rutas se agregan MEX-JFK y MEX-LAX solo para check-in; internacionales son las que tocan MEX.
-- Ventana: de 24 h a 1 h antes de la salida. Canal: app 45%, web 30%, kiosco 15% y mostrador 10% (estos dos solo en las últimas 3 h).
-- Supuestos: 3% de intentos fallan, la mitad reintenta entre 10 y 40 min después, 2% abandona.
-- El check-in se genera después de las reservas y con su propia semilla por vuelo: búsquedas y reservas de S0, S2 a S5 y la historia quedan idénticas a la versión anterior. Igual hay que repetir el backfill, porque cambian `RowCount` y el esquema.
-- **S1 cambió:** antes eran filas al azar; ahora el archivo se corta y llegan las primeras horas completas (~40% de las filas). El muestreo al azar rompía las parejas check-in completado / pase de abordar y el modelo lo confundía con S7. Un archivo truncado es además el caso realista.
+- Events: `checkin.started` → `checkin.documents_validated` (international flights only) → `checkin.seat_confirmed` → `checkin.completed` → `checkin.boarding_pass_issued`; or `checkin.failed` with `checkin.failure_reason` (`DOC_VALIDATION`, `SEAT_UNAVAILABLE`, `TIMEOUT`, `PAYMENT_PENDING`).
+- Itinerary: one flight per route and day (same `flight_id` as the bookings), 110 to 160 passengers, departure between 06:00 and 22:45. MEX-JFK and MEX-LAX are added to the 8 routes for check-in only; international routes are the ones touching MEX.
+- Window: from 24 h to 1 h before departure. Channel: app 45%, web 30%, kiosk 15% and counter 10% (these last two only in the final 3 h).
+- Assumptions: 3% of attempts fail, half of them retry 10 to 40 min later, 2% abandon.
+- Check-in is generated after the bookings, with its own seed per flight: searches and bookings for S0, S2 to S5 and the history stay identical to the previous version. The backfill still has to be repeated, because `RowCount` and the schema change.
+- **S1 changed:** it used to drop random rows; now the file is cut off and only the first complete hours arrive (~40% of the rows). Random sampling broke the check-in completed / boarding pass pairs, and the model confused it with S7. A truncated file is also the realistic case.
 
-| ID | Escenario | Inyección | Lo detecta | Resultado esperado |
+| ID | Scenario | Injection | Detected by | Expected result |
 | --- | --- | --- | --- | --- |
-| S0 | Día normal | Ninguna | Nadie | Sin incidente |
-| S1 | Carga incompleta | El archivo se corta: llegan las primeras horas (~40% de las filas) | `RowCount` | Incidente |
-| S2 | Booking sin vuelo | 30% sin `flight_id` | `Completeness` | Incidente |
-| S3 | Moneda equivocada | `total_price` x18 en 30% | Rule `Mean` de `total_price` (rango fijo) | Incidente |
-| S4 | Asientos no disponibles | Pico en JFK-LAX, 13:00 a 17:00 (sin cambiar la conversión a booking) | Modelo | Incidente |
-| S5 | Búsquedas sin resultados | Pico de 09:00 a 12:00 | Modelo | Incidente |
-| S6 | Check-in internacional bloqueado | 60% de intentos en vuelos desde MEX fallan por `DOC_VALIDATION`, 10:00 a 14:00 | Modelo (detector de check-in) | Incidente `medium` |
-| S7 | Pase de abordar no emitido | En la app, el check-in se completa pero no se emite el pase, 15:00 a 19:00 | Modelo (detector de check-in) | Incidente `medium` |
-| S8 | Pases sin check-in | 4% de los pasajeros recibe pase sin check-in completado | Rule `checkin_bp_has_checkin` | Incidente `high` + cuarentena |
+| S0 | Normal day | None | Nothing | No incident |
+| S1 | Incomplete load | The file is cut off: only the first hours arrive (~40% of the rows) | `RowCount` | Incident |
+| S2 | Booking without flight | 30% without `flight_id` | `Completeness` | Incident |
+| S3 | Wrong currency | `total_price` x18 in 30% | `Mean` rule on `total_price` (fixed range) | Incident |
+| S4 | Unavailable seats | Spike on JFK-LAX, 13:00 to 17:00 (booking conversion unchanged) | Model | Incident |
+| S5 | Searches with no results | Spike from 09:00 to 12:00 | Model | Incident |
+| S6 | International check-in blocked | 60% of attempts on flights from MEX fail with `DOC_VALIDATION`, 10:00 to 14:00 | Model (check-in detector) | `medium` incident |
+| S7 | Boarding pass not issued | In the app, check-in completes but no pass is issued, 15:00 to 19:00 | Model (check-in detector) | `medium` incident |
+| S8 | Passes without check-in | 4% of passengers get a pass without a completed check-in | Rule `checkin_bp_has_checkin` | `high` incident + quarantine |
 
-**Juegos de escenarios para varias sesiones (17 de diciembre).** La cuenta permanente no se borra, así que cada escenario corrido queda en la historia. Se generan 4 juegos de S0 a S8 (2026-12-14 a 2026-12-17): mismas fallas, otra semilla y otra fecha, para que cada sesión de pruebas sea "un día nuevo" y no se mezcle en la tabla Iceberg. En los juegos extra el volumen de reservas se ajusta al promedio de la historia (8,767 filas), porque el check-in de algunas fechas dejaba `RowCount` 2-3 desviaciones abajo. Validación local: los 4 juegos dan el mismo resultado (S7 del 12-17 suma la hora 19). Uso acordado: 2026-12-14 ya corrido (respaldo), 2026-12-15 y 2026-12-17 para sesiones de prueba, **2026-12-16 para la demo del 21** (el más limpio).
+**Scenario sets for several sessions (December 17).** The permanent account is not wiped, so every scenario that runs stays in the history. We generate 4 sets of S0 to S8 (2026-12-14 to 2026-12-17): same failures, another seed and another date, so that each test session is "a new day" and does not get mixed up in the Iceberg table. In the extra sets the booking volume is adjusted to the history mean (8,767 rows), because the check-in volume of some dates left `RowCount` 2-3 standard deviations low. Local validation: the 4 sets give the same result (S7 of 12-17 adds hour 19). Agreed use: 2026-12-14 already run (backup), 2026-12-15 and 2026-12-17 for test sessions, **2026-12-16 for the demo on the 21st** (the cleanest).
 
-- Solo S1 depende de la historia (`DetectAnomalies`); S2, S3 y S8 usan umbrales fijos y S4 a S7 un modelo que no cambia al correr escenarios.
-- **Feedback a Data Quality:** cuando falla `DetectAnomalies`, `demo.py scenario` marca el perfil del run con `EXCLUDE` (`put_data_quality_profile_annotation`), para que la anomalía no entre a la historia y S1 se pueda repetir con otra fecha. Comprobado el 17 de diciembre con S1 del 2026-12-14: las 9 estadísticas del perfil quedaron con `InclusionAnnotation = EXCLUDE`.
+- Only S1 depends on the history (`DetectAnomalies`); S2, S3 and S8 use fixed thresholds and S4 to S7 use a model that does not change when scenarios run.
+- **Feedback to Data Quality:** when `DetectAnomalies` fails, `demo.py scenario` marks the run's profile with `EXCLUDE` (`put_data_quality_profile_annotation`), so the anomaly does not enter the history and S1 can be repeated with another date. Verified on December 17 with S1 of 2026-12-14: the 9 statistics of the profile ended up with `InclusionAnnotation = EXCLUDE`.
 
-`scenarios.csv` guarda las horas anómalas (ground truth). El CSV original (286 eventos) solo sirve como referencia de formato: es muy chico para entrenar.
+`scenarios.csv` stores the anomalous hours (ground truth). The original CSV (286 events) only serves as a format reference: it is too small to train on.
 
-## Data Quality y modelo
+## Data Quality and model
 
-**Glue Data Quality** corre dentro del Glue ETL job:
+**Glue Data Quality** runs inside the Glue ETL job:
 
-- Rules: `IsComplete "event_id"`, `IsUnique "event_id"`, completitud de `flight_id` > 0.95 solo en eventos `booking.*` (columna derivada `booking_flight_id_complete` con `Mean`; Glue 5.1 rechazó `CustomSQL`) y `Mean "total_price" between 100 and 1000`.
-- Rules de check-in (columnas derivadas en el Glue job, null fuera de los eventos que aplican):
-  - `Mean "checkin_bp_has_checkin" > 0.99`: todo pase de abordar tiene un `checkin.completed` de la misma reserva y vuelo en el batch. Falla en S8 (0.96).
-  - `Mean "checkin_in_window" > 0.99`: todo `checkin.started` cae entre 24 h y 1 h antes de la salida.
-  - Pendiente: "todo check-in corresponde a una reserva existente". Las reservas del generador son para vuelos de 1 a 45 días después, así que no hay cruce dentro del batch; requiere leer la tabla Iceberg.
-- Resultados publicados en Glue (API `list-data-quality-results`, contexto `booking_events_dq`) y como métricas en CloudWatch. No aparecen en la pestaña de la tabla del catálogo porque el job lee el CSV de S3.
-- Anomaly Detection solo con `DetectAnomalies "RowCount"`. Revisión del 13 de diciembre: la completitud global de `flight_id` y la media de `total_price` de S0 quedan fuera del rango de la historia (falso positivo) y en S4 la completitud sube por el pico de bookings, así que esas dos no se usan con `DetectAnomalies`.
+- Rules: `IsComplete "event_id"`, `IsUnique "event_id"`, `flight_id` completeness > 0.95 on `booking.*` events only (derived column `booking_flight_id_complete` with `Mean`; Glue 5.1 rejected `CustomSQL`) and `Mean "total_price" between 100 and 1000`.
+- Check-in rules (columns derived in the Glue job, null outside the events they apply to):
+  - `Mean "checkin_bp_has_checkin" > 0.99`: every boarding pass has a `checkin.completed` for the same booking and flight in the batch. Fails in S8 (0.96).
+  - `Mean "checkin_in_window" > 0.99`: every `checkin.started` falls between 24 h and 1 h before departure.
+  - Pending: "every check-in matches an existing booking". The generator's bookings are for flights 1 to 45 days later, so there is no match within the batch; it requires reading the Iceberg table.
+- Results published in Glue (API `list-data-quality-results`, context `booking_events_dq`) and as CloudWatch metrics. They do not appear in the catalog table's tab because the job reads the CSV from S3.
+- Anomaly Detection only with `DetectAnomalies "RowCount"`. Review on December 13: the global completeness of `flight_id` and the mean `total_price` of S0 fall outside the history's range (false positive), and in S4 completeness rises with the booking spike, so those two are not used with `DetectAnomalies`.
 - Analyzers: `RowCount`, `Completeness "flight_id"`, `Mean "total_price"`, `Completeness "checkin_channel"`.
-- Anomaly Detection activado. Probar el modo FIXED, porque los datos sintéticos no tienen tendencia.
-- Requiere al menos 3 data points ([AWS](https://docs.aws.amazon.com/glue/latest/dg/data-quality-anomaly-detection.html)); usamos 14.
-- Una anomalía se incorpora como valor normal si no se da feedback. Antes de cada ensayo hay que excluirla o reconstruir la historia.
+- Anomaly Detection enabled. Use FIXED mode, because the synthetic data has no trend.
+- It requires at least 3 data points ([AWS](https://docs.aws.amazon.com/glue/latest/dg/data-quality-anomaly-detection.html)); we use 14.
+- An anomaly is absorbed as a normal value if no feedback is given. Before each rehearsal it must be excluded or the history rebuilt.
 
-**Modelo custom:** Isolation Forest (scikit-learn).
+**Custom model:** Isolation Forest (scikit-learn).
 
-- Unidad de análisis: ventanas de 1 hora.
-- **Un detector por proceso** (cambio del 17 de diciembre), cada uno con su Isolation Forest y su umbral, en el mismo `model.joblib`:
-  - `booking`: `unav_count`, `unav_rate` (`seats_unavailable` entre pagos + 5) y `zero_rate` (búsquedas sin resultados entre búsquedas + 5).
-  - `checkin`: `ci_fail_rate` (`checkin.failed` entre `checkin.started` + 5) y `ci_bp_gap` (check-ins completados sin pase entre completados + 5).
-  - Por qué: con un solo modelo de 5 features, S6 (tasa de fallas de 0.02 a 0.37) no bajaba del umbral: una feature fuera de rango queda diluida entre las demás.
-  - `model_finding` corre los dos y devuelve el hallazgo más alejado de su umbral (el contrato lleva uno solo). Agrega `detector`, y en check-in: `process`, `top_reason`, `top_channel`, `top_origin` (si concentran ≥60%), `affected_passengers` y `affected_flights`.
-- Umbral: percentil 2 del score de entrenamiento. Solo hay incidente con 2 o más horas seguidas marcadas.
-- Entrenamiento en un SageMaker training job con los 14 días normales.
-- El modelo se registra en Model Registry con sus métricas; el Glue job usa la última versión `Approved`.
-- Scoring en batch dentro del Glue job, sin endpoint. Usar la misma versión de scikit-learn al entrenar y al hacer scoring: 1.4.2 (contenedor de SageMaker `1.4-2` y Glue 5.1 con `--additional-python-modules`).
-- Cada ventana marcada lleva un score y la feature que más se desvía.
+- Unit of analysis: 1-hour windows.
+- **One detector per process** (change on December 17), each with its own Isolation Forest and threshold, in the same `model.joblib`:
+  - `booking`: `unav_count`, `unav_rate` (`seats_unavailable` over payments + 5) and `zero_rate` (searches with no results over searches + 5).
+  - `checkin`: `ci_fail_rate` (`checkin.failed` over `checkin.started` + 5) and `ci_bp_gap` (completed check-ins without a pass over completed + 5).
+  - Why: with a single 5-feature model, S6 (failure rate from 0.02 to 0.37) did not drop below the threshold: one out-of-range feature gets diluted among the others.
+  - `model_finding` runs both and returns the finding furthest from its threshold (the contract carries only one). It adds `detector`, and for check-in: `process`, `top_reason`, `top_channel`, `top_origin` (if they account for ≥60%), `affected_passengers` and `affected_flights`.
+- Threshold: 2nd percentile of the training score. An incident only happens with 2 or more consecutive flagged hours.
+- Training in a SageMaker training job with the 14 normal days.
+- The model is registered in Model Registry with its metrics; the Glue job uses the latest `Approved` version.
+- Batch scoring inside the Glue job, no endpoint. Use the same scikit-learn version for training and scoring: 1.4.2 (SageMaker container `1.4-2` and Glue 5.1 with `--additional-python-modules`).
+- Each flagged window carries a score and the feature that deviates the most.
 
-Prueba local (scikit-learn 1.9.1, repetida el 13 de diciembre con 1.4.2 y seeds 42, 1, 2 y 3 con el mismo resultado): marca las horas de S4 y S5 y no genera incidente en S0 a S3. La configuración se ajustó contra estos mismos escenarios; con datos reales hay que recalibrar.
+Local test (scikit-learn 1.9.1, repeated on December 13 with 1.4.2 and seeds 42, 1, 2 and 3 with the same result): flags the hours of S4 and S5 and produces no incident for S0 to S3. The configuration was tuned against these same scenarios; with real data it has to be recalibrated.
 
-Prueba local del 17 de diciembre (con check-in, 1.4.2): con la seed 42, S4 marca 13-16, S5 9-11, S6 10-13 (`DOC_VALIDATION`, MEX, 91 pasajeros, 7 vuelos), S7 15-18 (canal app, 127 pasajeros) y S0 a S3 y S8 sin incidente del modelo. Con las seeds 1, 2 y 3 se detectan igual; en dos casos S6 o S7 suman la hora contigua, y con la seed 1 S6 marca además 06:00 y 07:00 (pocos check-ins a esa hora).
+Local test on December 17 (with check-in, 1.4.2): with seed 42, S4 flags 13-16, S5 9-11, S6 10-13 (`DOC_VALIDATION`, MEX, 91 passengers, 7 flights), S7 15-18 (app channel, 127 passengers), and S0 to S3 and S8 have no model incident. Seeds 1, 2 and 3 detect the same; in two cases S6 or S7 add the adjacent hour, and with seed 1 S6 also flags 06:00 and 07:00 (few check-ins at that hour).
 
-Retraining automático y monitoreo de drift quedan como siguiente fase.
+Automatic retraining and drift monitoring are left for the next phase.
 
-## Contrato de integración con SOBA (propuesta)
+## Integration contract with SOBA (proposal)
 
-La Lambda siempre guarda el JSON en `s3://<bucket>/incidents/`. Si existe `SOBA_WEBHOOK_URL`, además lo envía por HTTP POST. Así la demo funciona aunque SOBA no esté listo.
+The Lambda always stores the JSON in `s3://<bucket>/incidents/`. If `SOBA_WEBHOOK_URL` is set, it also sends it by HTTP POST. That way the demo works even if SOBA is not ready.
 
 ```json
 {
@@ -132,101 +132,101 @@ La Lambda siempre guarda el JSON en `s3://<bucket>/incidents/`. Si existe `SOBA_
 }
 ```
 
-- `severity` la calcula la Lambda con reglas fijas, no el LLM: `high` si falla una rule estática (y el batch va a `quarantine/`), `medium` si solo hay anomalías (`DetectAnomalies` o modelo). Por eso S1 sale `medium`.
-- `correlation_id` sirve para no duplicar tickets y para rastrear logs en Elasticsearch.
-- La muestra lleva máximo 5 registros.
-- Hallazgos de check-in (17 de diciembre): campos **opcionales** nuevos en el hallazgo del modelo (`detector`, `process`, `top_reason`, `top_channel`, `top_origin`, `affected_passengers`, `affected_flights`). No quitan ni cambian campos, así que `schema_version` sigue en 1.0; hay que avisar al equipo de SOBA. Ejemplo S6: `"reason": "ci_fail_rate", "top_reason": "DOC_VALIDATION", "top_origin": "MEX", "affected_passengers": 91`.
+- `severity` is computed by the Lambda with fixed rules, not by the LLM: `high` if a static rule fails (and the batch goes to `quarantine/`), `medium` if there are only anomalies (`DetectAnomalies` or the model). That is why S1 comes out `medium`.
+- `correlation_id` prevents duplicate tickets and lets logs be traced in Elasticsearch.
+- The sample carries at most 5 records.
+- Check-in findings (December 17): new **optional** fields in the model finding (`detector`, `process`, `top_reason`, `top_channel`, `top_origin`, `affected_passengers`, `affected_flights`). They do not remove or change fields, so `schema_version` stays at 1.0; the SOBA team must be told. S6 example: `"reason": "ci_fail_rate", "top_reason": "DOC_VALIDATION", "top_origin": "MEX", "affected_passengers": 91`.
 
-## Ambiente e IaC
+## Environment and IaC
 
-Ambiente confirmado el 12 de diciembre: AI cloud sandbox de Pluralsight. Pasaron las pruebas de S3, IAM, CloudFormation, Glue con Data Quality, EventBridge, Lambda, un SageMaker training job y Model Registry.
+Environment confirmed on December 12: Pluralsight AI cloud sandbox. Tests passed for S3, IAM, CloudFormation, Glue with Data Quality, EventBridge, Lambda, a SageMaker training job and Model Registry.
 
-| Tema | Límite publicado |
+| Topic | Published limit |
 | --- | --- |
-| Glue | 3 jobs, 4 DPU en total, 6 DPU-hours en job runs ([AWS sandbox](https://help.pluralsight.com/hc/en-us/articles/24425443133076-AWS-cloud-sandbox)) |
-| Lambda e IAM | 10 functions y 10 roles |
-| Regiones | `us-east-1` y `us-west-2` |
-| SageMaker | Solo AI sandbox: 3 horas por sesión, 3 training jobs, sin GPU ([AI sandboxes](https://help.pluralsight.com/hc/en-us/articles/24564569570580-AI-sandboxes)) |
-| Acceso al AI sandbox | Plan Skills Enterprise o AI + Data |
+| Glue | 3 jobs, 4 DPU in total, 6 DPU-hours of job runs ([AWS sandbox](https://help.pluralsight.com/hc/en-us/articles/24425443133076-AWS-cloud-sandbox)) |
+| Lambda and IAM | 10 functions and 10 roles |
+| Regions | `us-east-1` and `us-west-2` |
+| SageMaker | AI sandbox only: 3 hours per session, 3 training jobs, no GPU ([AI sandboxes](https://help.pluralsight.com/hc/en-us/articles/24564569570580-AI-sandboxes)) |
+| Access to the AI sandbox | Skills Enterprise or AI + Data plan |
 
-Los límites de Glue de la tabla son los publicados para el sandbox estándar; no hay cifras para el AI sandbox. La prueba usó el contenedor scikit-learn 1.2-1 y `ml.m5.large`. Falta probar Anomaly Detection: la documentación de AWS no dice en qué versiones de Glue funciona en ETL, así que es lo primero que se prueba en Glue 5.1.
+The Glue limits in the table are the ones published for the standard sandbox; there are no figures for the AI sandbox. The test used the scikit-learn 1.2-1 container and `ml.m5.large`. Anomaly Detection was still untested: the AWS documentation does not say which Glue versions support it in ETL, so it was the first thing tested on Glue 5.1 (it works).
 
-**IaC:** Terraform (decidido el 13 de diciembre, en lugar de CloudFormation), con state local en `infra/` porque el sandbox es efímero. CDK se descarta porque su bootstrap crea roles adicionales.
+**IaC:** Terraform (decided on December 13, instead of CloudFormation), with local state in `infra/` because the sandbox is ephemeral. CDK was ruled out because its bootstrap creates additional roles.
 
-- `deploy.sh`: `terraform apply` y sube scripts.
-- `backfill.sh`: genera los 14 días, entrena, registra el modelo y construye la historia de Data Quality.
-- `run_scenario.sh S1`: ejecuta un escenario.
-- `destroy.sh`: borra los model packages (los crea el entrenamiento, no Terraform) y luego corre `terraform destroy`; el bucket usa `force_destroy`.
+- `deploy.sh`: `terraform apply` and uploads the scripts.
+- `backfill.sh`: generates the 14 days, trains, registers the model and builds the Data Quality history.
+- `run_scenario.sh S1`: runs a scenario.
+- `destroy.sh`: deletes the model packages (created by training, not by Terraform) and then runs `terraform destroy`; the bucket uses `force_destroy`.
 
-Al borrar el sandbox se pierden la historia y el modelo, por eso `backfill.sh` es obligatorio. Un run de prueba tardó 154 s con 2 DPU. A ese ritmo, 20 runs (14 de historia y 6 escenarios) suman unas 1.7 DPU-hours y los 14 del backfill unos 36 minutos, dentro de la sesión de 3 horas.
+When the sandbox is deleted, the history and the model are lost, which is why `backfill.sh` is mandatory. A test run took 154 s with 2 DPU. At that rate, 20 runs (14 of history and 6 scenarios) add up to about 1.7 DPU-hours, and the 14 of the backfill to about 36 minutes, within the 3-hour session.
 
-### Cuenta permanente `poc-airlines` (17 de diciembre)
+### Permanent account `poc-airlines` (December 17)
 
-Motivo: nos dieron una cuenta permanente (158711196925) para la POC, así que la historia de Data Quality y el modelo ya no se pierden cada 3 horas. El sandbox queda como plan B.
+Reason: we were given a permanent account (158711196925) for the POC, so the Data Quality history and the model are no longer lost every 3 hours. The sandbox remains as plan B.
 
-- **Región `us-east-1`**, aunque el perfil trae `us-east-2`: los demás recursos de la cuenta están en `us-east-1` y la imagen de scikit-learn de SageMaker ya está probada ahí.
-- **Terraform con workspace `poc-airlines`** y `infra/env/poc-airlines.tfvars`. El state queda en `infra/terraform.tfstate.d/poc-airlines/` (local, no versionado); el workspace `default` sigue siendo el sandbox. Pendiente: mover el state de la cuenta permanente a un bucket S3.
-- **Cuenta compartida:** hay buckets y Lambdas de otros proyectos; todo lo nuestro lleva el prefijo `mlops-demo`.
-- **Bloqueo de IAM:** el permission set `data-management` permite S3, Glue, SageMaker, Lambda, EventBridge y CloudWatch, pero solo lectura en IAM. Terraform no puede crear los 3 roles y, sin `iam:PassRole`, no se puede asignar un rol al Glue job, a la Lambda ni al training job. Se pidió al administrador la política de `infra/permisos_despliegue.json` (roles `mlops-demo-*` y `PassRole` solo hacia Glue, Lambda y SageMaker).
-- **Desplegado sin IAM:** bucket, código del Glue job, base del catálogo, Model Package Group y log group de la Lambda; datos subidos a `raw/`. Faltan los 3 roles, el Glue job, la Lambda, la regla de EventBridge y el entrenamiento.
-- **IAM resuelto el 17 de diciembre:** el administrador agregó la política administrada `IAMFullAccess` al permission set (más amplia que la pedida). Sin reiniciar la sesión, el `apply` creó los 12 recursos restantes; la infraestructura está completa (21 recursos). Studio no está disponible en la cuenta: el modelo se muestra desde el training job y con `aws sagemaker list-model-packages`.
-- **Credenciales:** el perfil tiene llaves temporales copiadas del portal de SSO (caducan); para renovarlas sin copiar a mano, configurar `aws configure sso`.
+- **Region `us-east-1`**, even though the profile defaults to `us-east-2`: the account's other resources are in `us-east-1`, and the SageMaker scikit-learn image is already tested there.
+- **Terraform with the `poc-airlines` workspace** and `infra/env/poc-airlines.tfvars`. The state lives in `infra/terraform.tfstate.d/poc-airlines/` (local, not versioned); the `default` workspace is still the sandbox. Pending: move the permanent account's state to an S3 bucket.
+- **Shared account:** there are buckets and Lambdas from other projects; everything of ours carries the `mlops-demo` prefix.
+- **IAM blocker:** the `data-management` permission set allows S3, Glue, SageMaker, Lambda, EventBridge and CloudWatch, but only read access to IAM. Terraform could not create the 3 roles and, without `iam:PassRole`, a role could not be assigned to the Glue job, the Lambda or the training job. We asked the administrator for the policy in `infra/deploy_permissions.json` (roles `mlops-demo-*` and `PassRole` only towards Glue, Lambda and SageMaker).
+- **Deployed without IAM:** bucket, Glue job code, catalog database, Model Package Group and the Lambda log group; data uploaded to `raw/`. The 3 roles, the Glue job, the Lambda, the EventBridge rule and training were missing.
+- **IAM resolved on December 17:** the administrator added the managed policy `IAMFullAccess` to the permission set (broader than requested). Without restarting the session, `apply` created the remaining 12 resources; the infrastructure is complete (21 resources). Studio is not available in the account: the model is shown from the training job and with `aws sagemaker list-model-packages`.
+- **Credentials:** access is through IAM Identity Center (`aws configure sso` on the `poc-airlines` profile; renew with `aws sso login --profile poc-airlines`).
 
-### Resultados en la cuenta permanente (17 de diciembre)
+### Results in the permanent account (December 17)
 
-Backfill: 14 runs `SUCCEEDED` (92 a 244 s cada uno), training job con las mismas métricas que en local (umbral de reservas −0.7142, de check-in −0.6889, 339 ventanas) y modelo v1 `Approved`. Juego 2026-12-14:
+Backfill: 14 runs `SUCCEEDED` (92 to 244 s each), training job with the same metrics as locally (booking threshold −0.7142, check-in threshold −0.6889, 339 windows) and model v1 `Approved`. Set 2026-12-14 (run IDs and links in [demo_runs.md](demo_runs.md)):
 
-| ID | Reglas fallidas | Modelo | Incidente |
+| ID | Failed rules | Model | Incident |
 | --- | --- | --- | --- |
-| S0 | Ninguna | Sin hallazgo | Ninguno |
-| S1 | `DetectAnomalies "RowCount"` (3,500 contra límite inferior de 8,525) | Sin hallazgo | `medium` |
-| S2 | `Mean "booking_flight_id_complete" > 0.95` | Sin hallazgo | `high` + cuarentena |
-| S3 | `Mean "total_price_num" between 100 and 1000` | Sin hallazgo | `high` + cuarentena |
-| S4 | Ninguna | `booking`, 13-16, JFK-LAX, score −0.7861 | `medium` |
-| S5 | Ninguna | `booking`, 9-11, `zero_rate` | `medium` |
-| S6 | Ninguna | `checkin`, 10-13, `DOC_VALIDATION`, MEX, 91 pasajeros, 7 vuelos | `medium` |
-| S7 | Ninguna | `checkin`, 15-18, canal app, 127 pasajeros, 13 vuelos | `medium` |
-| S8 | `Mean "checkin_bp_has_checkin" > 0.99` | Sin hallazgo | `high` + cuarentena |
+| S0 | None | No finding | None |
+| S1 | `DetectAnomalies "RowCount"` (3,500 against a lower bound of 8,525) | No finding | `medium` |
+| S2 | `Mean "booking_flight_id_complete" > 0.95` | No finding | `high` + quarantine |
+| S3 | `Mean "total_price_num" between 100 and 1000` | No finding | `high` + quarantine |
+| S4 | None | `booking`, 13-16, JFK-LAX, score −0.7861 | `medium` |
+| S5 | None | `booking`, 9-11, `zero_rate` | `medium` |
+| S6 | None | `checkin`, 10-13, `DOC_VALIDATION`, MEX, 91 passengers, 7 flights | `medium` |
+| S7 | None | `checkin`, 15-18, app channel, 127 passengers, 13 flights | `medium` |
+| S8 | `Mean "checkin_bp_has_checkin" > 0.99` | No finding | `high` + quarantine |
 
-## Plan y criterios de aceptación
+## Plan and acceptance criteria
 
-| Cuándo | Trabajo |
+| When | Work |
 | --- | --- |
-| Sábado 12 | Prueba de permisos, repo, CloudFormation base, generador de datos |
-| Domingo 13 | Glue job con Data Quality, modelo, Lambda, backfill, escenarios |
-| Lunes 14 | Demo parcial: S0, S1 y S4; acordar contrato con SOBA |
-| 15 al 18 | Integración con SOBA, ServiceNow y Elasticsearch; S2 y S3 |
-| 19 y 20 | Ensayo desde un ambiente vacío, screenshots y video de respaldo |
-| Lunes 21 | Presentación |
+| Saturday 12 | Permissions test, repo, base IaC, data generator |
+| Sunday 13 | Glue job with Data Quality, model, Lambda, backfill, scenarios |
+| Monday 14 | Partial demo: S0, S1 and S4; agree on the contract with SOBA |
+| 15 to 18 | Integration with SOBA, ServiceNow and Elasticsearch; S2 and S3 |
+| 19 and 20 | Rehearsal, screenshots and backup video |
+| Monday 21 | Presentation |
 
-La primera etapa está lista cuando:
+The first stage is done when:
 
-- [ ] `deploy.sh` y `backfill.sh` levantan todo desde cero
-- [x] S0 no genera incidente
-- [x] S1 a S8 generan cada uno un JSON válido en `incidents/` (17 de diciembre, cuenta permanente)
-- [x] El modelo marca las horas 13 a 16 en S4, 9 a 11 en S5, 10 a 13 en S6 y 15 a 18 en S7
-- [x] S8 sale `high` y en cuarentena por la rule de pases sin check-in
-- [ ] Todos los logs incluyen `correlation_id`
-- [ ] `destroy.sh` no deja recursos activos
+- [ ] `deploy.sh` and `backfill.sh` bring everything up from scratch
+- [x] S0 produces no incident
+- [x] S1 to S8 each produce a valid JSON in `incidents/` (December 17, permanent account)
+- [x] The model flags hours 13 to 16 in S4, 9 to 11 in S5, 10 to 13 in S6 and 15 to 18 in S7
+- [x] S8 comes out `high` and quarantined by the passes-without-check-in rule
+- [ ] Every log includes `correlation_id`
+- [ ] `destroy.sh` leaves no active resources
 
-## Riesgos y pendientes
+## Risks and open items
 
-| Riesgo o pendiente | Plan |
+| Risk or open item | Plan |
 | --- | --- |
-| La sesión de 3 horas expira antes o durante la demo | Abrir sesión nueva y correr el backfill al menos 1 hora antes; video de respaldo |
-| No se sabe cómo recibe datos SOBA | Llevar el lunes el contrato propuesto |
-| Falsos positivos en S0 | Ajustar rules, variación de los datos y umbral del modelo |
-| SageMaker tarda más de lo previsto | Entrenar local para el lunes y migrar después |
-| ServiceNow y Elasticsearch sin definir | Confirmar el lunes quién provee las instancias |
+| The 3-hour sandbox session expires before or during the demo | Use the permanent account; the sandbox and a backup video are plan B |
+| It is not known how SOBA receives data | Bring the proposed contract on Monday |
+| False positives on S0 | Tune the rules, the data variation and the model threshold |
+| SageMaker takes longer than expected | Train locally for Monday and migrate later |
+| ServiceNow and Elasticsearch undefined | Confirm on Monday who provides the instances |
 
-## Instrucciones para Claude Code
+## Instructions for Claude Code
 
-1. Leer este documento completo y proponer un plan antes de escribir código.
-2. Verificar en la documentación vigente de AWS la configuración de Anomaly Detection en Glue ETL y las versiones de Glue y scikit-learn.
-3. Usar Python y Terraform, con region y nombres como variables. Usar scikit-learn 1.4.2 en el training job (contenedor 1.4-2) y en Glue 5.1.
-4. Estructura del repo: `infra/`, `data_generator/`, `glue/`, `ml/`, `lambda/`, `scripts/`, `tests/`, `docs/`.
-5. El generador ya está en `data_generator/` (`generate.py` y `check_detection.py`); agregar tests. Los CSV de `data_generator/data/` no se versionan: se crean con `python3 generate.py` desde esa carpeta. Después: infraestructura, Glue job, modelo, Lambda, scripts.
-6. El Glue job valida, hace scoring, escribe en Iceberg y deja un resumen JSON en `results/`. Si falla una rule, el batch va a `quarantine/`.
-7. EventBridge escucha el `SUCCEEDED` del Glue job y la Lambda lee ese resumen. Así un incidente reúne rules, anomalías y modelo.
-8. Sin credenciales en el repo; roles con permisos mínimos.
-9. Pedir confirmación antes de crear o borrar recursos en AWS.
+1. Read this whole document and propose a plan before writing code.
+2. Check the current AWS documentation for the Anomaly Detection configuration in Glue ETL and for the Glue and scikit-learn versions.
+3. Use Python and Terraform, with region and names as variables. Use scikit-learn 1.4.2 in the training job (container 1.4-2) and on Glue 5.1.
+4. Repo layout: `infra/`, `data_generator/`, `glue/`, `ml/`, `lambda/`, `scripts/`, `tests/`, `docs/`.
+5. The generator is already in `data_generator/` (`generate.py` and `check_detection.py`); add tests. The CSV files in `data_generator/data/` are not versioned: create them with `python3 generate.py` from that folder. Then: infrastructure, Glue job, model, Lambda, scripts.
+6. The Glue job validates, scores, writes to Iceberg and leaves a JSON summary in `results/`. If a rule fails, the batch goes to `quarantine/`.
+7. EventBridge listens for the Glue job's `SUCCEEDED` and the Lambda reads that summary. That way an incident brings together rules, anomalies and the model.
+8. No credentials in the repo; least-privilege roles.
+9. Ask for confirmation before creating or deleting resources in AWS.

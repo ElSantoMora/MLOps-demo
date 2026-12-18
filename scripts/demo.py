@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Orquestación de la demo con boto3. La usan los .sh de esta carpeta; también se puede llamar directo.
+"""Demo orchestration with boto3. Used by the .sh files in this folder; it can also be called directly.
 
-  python scripts/demo.py upload-data        genera los CSV si faltan y los sube a raw/
-  python scripts/demo.py backfill [--local-train | --training-job NOMBRE]
-                                            14 runs del Glue job (historia de DQ) + entrenamiento + registro
-  python scripts/demo.py train [--local | --job NOMBRE]
-                                            solo entrenar y registrar (SageMaker, local, o un job existente)
+  python scripts/demo.py upload-data        generates the CSV files if missing and uploads them to raw/
+  python scripts/demo.py backfill [--local-train | --training-job NAME]
+                                            14 Glue job runs (DQ history) + training + registration
+  python scripts/demo.py train [--local | --job NAME]
+                                            train and register only (SageMaker, local, or an existing job)
   python scripts/demo.py scenario S4 [--date 2026-12-15]
-                                            corre un escenario y muestra el incidente
-  python scripts/demo.py dq-feedback RUN_ID excluye un run de la historia de Data Quality
-  python scripts/demo.py purge-models       borra los model packages (antes de terraform destroy)
+                                            runs a scenario and shows the incident
+  python scripts/demo.py dq-feedback RUN_ID excludes a run from the Data Quality history
+  python scripts/demo.py purge-models       deletes the model packages (before terraform destroy)
 
-Perfil: AWS_PROFILE (default "sandbox"). Los nombres salen de `terraform output` en infra/.
+Profile: AWS_PROFILE (default "sandbox"). Resource names come from `terraform output` in infra/.
+Console messages are in Spanish.
 """
 import argparse
 import io
@@ -32,7 +33,7 @@ import boto3
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data_generator" / "data"
 METRICS = ["train_windows", "train_flag_rate", "threshold_quantile", "threshold", "checkin_threshold", "train_days"]
-# Contenedor scikit-learn 1.4-2 de SageMaker por región (el sandbox solo permite estas dos).
+# SageMaker scikit-learn 1.4-2 container per region (the sandbox only allows these two).
 SKLEARN_IMAGE = {
     "us-east-1": "683313688378.dkr.ecr.us-east-1.amazonaws.com/sagemaker-scikit-learn:1.4-2-cpu-py3",
     "us-west-2": "246618743249.dkr.ecr.us-west-2.amazonaws.com/sagemaker-scikit-learn:1.4-2-cpu-py3",
@@ -62,7 +63,7 @@ class Demo:
         self.sm = self.session.client("sagemaker")
         self.bucket = self.out["bucket"]
 
-    # ---------- datos ----------
+    # ---------- data ----------
     def upload_data(self):
         if not (DATA / "baseline").exists():
             say("generando datos con data_generator/generate.py")
@@ -76,7 +77,7 @@ class Demo:
     def run_glue(self, key, batch_date, scenario, mode):
         job = self.out["glue_job_name"]
         args = {"--INPUT_KEY": key, "--BATCH_DATE": batch_date, "--SCENARIO": scenario, "--MODE": mode}
-        for attempt in range(20):  # Glue tarda unos segundos en liberar el run anterior (max_concurrent_runs = 1)
+        for attempt in range(20):  # Glue takes a few seconds to release the previous run (max_concurrent_runs = 1)
             try:
                 run_id = self.glue.start_job_run(JobName=job, Arguments=args)["JobRunId"]
                 break
@@ -98,7 +99,7 @@ class Demo:
         return run_id
 
     def succeeded_inputs(self, mode):
-        """INPUT_KEY de los runs SUCCEEDED en ese modo, para no repetir días del backfill."""
+        """INPUT_KEY of the SUCCEEDED runs in that mode, so backfill days are not repeated."""
         done = set()
         for page in self.glue.get_paginator("get_job_runs").paginate(JobName=self.out["glue_job_name"]):
             for r in page["JobRuns"]:
@@ -110,7 +111,7 @@ class Demo:
     def summary(self, run_id):
         return json.loads(self.s3.get_object(Bucket=self.bucket, Key=f"results/{run_id}.json")["Body"].read())
 
-    # ---------- modelo ----------
+    # ---------- model ----------
     def start_training(self):
         name = f"{self.out['prefix']}-train-{stamp()}"[:63]
         buf = io.BytesIO()
@@ -150,7 +151,7 @@ class Demo:
         return self.register(job["ModelArtifacts"]["S3ModelArtifacts"], metrics, source=name)
 
     def train_local(self):
-        """Plan B: entrena en local con el mismo código y registra el artefacto con la misma imagen."""
+        """Plan B: trains locally with the same code and registers the artifact with the same image."""
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run([sys.executable, str(ROOT / "ml" / "train.py"), "--train", str(DATA / "baseline"),
                             "--model-dir", tmp], check=True)
@@ -190,16 +191,16 @@ class Demo:
             self.sm.delete_model_package(ModelPackageName=arn)
         say(f"{len(arns)} model packages borrados de {group}")
 
-    # ---------- flujos ----------
+    # ---------- flows ----------
     def backfill(self, local_train=False, training_job=None):
         self.upload_data()
-        # El entrenamiento corre en paralelo; training_job reusa uno ya lanzado (el sandbox permite solo 3).
+        # Training runs in parallel; training_job reuses one already launched (the sandbox allows only 3).
         training = training_job or (None if local_train else self.start_training())
         days = sorted((DATA / "baseline").glob("*.csv"))
         done = self.succeeded_inputs("backfill")
         for i, p in enumerate(days, 1):
             date = re.search(r"\d{4}-\d{2}-\d{2}", p.name).group()
-            if f"raw/baseline/{p.name}" in done:  # cada día cuenta una sola vez en la historia de DQ
+            if f"raw/baseline/{p.name}" in done:  # each day counts only once in the DQ history
                 say(f"backfill {i}/{len(days)}: {date} ya está, se salta")
                 continue
             say(f"backfill {i}/{len(days)}")
@@ -208,9 +209,9 @@ class Demo:
         say("backfill listo: historia de Data Quality y modelo Approved")
 
     def dq_feedback(self, run_id):
-        """Excluye de la historia de Anomaly Detection todas las mediciones de un run (feedback EXCLUDE).
+        """Excludes all of a run's measurements from the Anomaly Detection history (EXCLUDE feedback).
 
-        Sin esto, una anomalía ya corrida queda como valor normal y el mismo escenario deja de detectarse.
+        Without this, an anomaly that already ran is kept as a normal value and the same scenario stops being detected.
         """
         results = self.glue.list_data_quality_results(
             Filter={"JobName": self.out["glue_job_name"], "JobRunId": run_id})["Results"]
@@ -229,14 +230,14 @@ class Demo:
         run_id = self.run_glue(f"raw/scenarios/{path.name}", date, sid, "scenario")
         summary = self.summary(run_id)
         if any(r["kind"] == "anomaly" and r["outcome"] == "Failed" for r in summary["rules"]):
-            self.dq_feedback(run_id)  # para que el escenario se pueda repetir en otra sesión
+            self.dq_feedback(run_id)  # so the scenario can be repeated in another session
         cid = summary["correlation_id"]
         say(f"correlation_id {cid}; reglas fallidas: "
             f"{[r['rule'] for r in summary['rules'] if r['outcome'] == 'Failed'] or 'ninguna'}; "
             f"modelo: {summary['model']['anomalous_windows'] if summary['model'] else 'sin hallazgo'}")
         key = f"incidents/{cid}.json"
-        # La Lambda corre al recibir el evento de EventBridge; en S4 tardó ~65 s después del SUCCEEDED.
-        for _ in range(36):  # hasta 3 minutos
+        # The Lambda runs when it receives the EventBridge event; in S4 it took ~65 s after SUCCEEDED.
+        for _ in range(36):  # up to 3 minutes
             try:
                 body = self.s3.get_object(Bucket=self.bucket, Key=key)["Body"].read()
                 say(f"incidente en s3://{self.bucket}/{key}")
@@ -253,13 +254,13 @@ def main():
     sub.add_parser("upload-data")
     bf = sub.add_parser("backfill")
     bf.add_argument("--local-train", action="store_true")
-    bf.add_argument("--training-job", help="reusar un training job ya lanzado en vez de crear otro")
+    bf.add_argument("--training-job", help="reuse a training job already launched instead of creating another")
     tr = sub.add_parser("train")
     tr.add_argument("--local", action="store_true")
-    tr.add_argument("--job", help="registrar un training job existente sin lanzar otro")
+    tr.add_argument("--job", help="register an existing training job without launching another")
     sc = sub.add_parser("scenario")
     sc.add_argument("id", choices=[f"S{i}" for i in range(9)])
-    sc.add_argument("--date", default="2026-12-14", help="juego de escenarios (fecha del archivo)")
+    sc.add_argument("--date", default="2026-12-14", help="scenario set (file date)")
     sub.add_parser("dq-feedback").add_argument("run_id")
     sub.add_parser("purge-models")
     a = ap.parse_args()

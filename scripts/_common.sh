@@ -1,4 +1,4 @@
-# Variables comunes; lo cargan los demás scripts con "source".
+# Common variables; the other scripts load this file with "source".
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export AWS_PROFILE="${AWS_PROFILE:-sandbox}"

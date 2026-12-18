@@ -1,4 +1,4 @@
-# Tres roles (el sandbox permite 10), cada uno limitado a lo que usa.
+# Three roles (the sandbox allows 10), each limited to what it uses.
 
 locals {
   bucket_arn = "arn:aws:s3:::${local.bucket}"
@@ -18,7 +18,7 @@ resource "aws_iam_role" "glue" {
   })
 }
 
-# Política administrada de AWS para jobs de Glue (catálogo, Data Quality, logs y métricas).
+# AWS managed policy for Glue jobs (catalog, Data Quality, logs and metrics).
 resource "aws_iam_role_policy_attachment" "glue_service" {
   role       = aws_iam_role.glue.name
   policy_arn = "arn:aws:iam::aws:policy/service-role/AWSGlueServiceRole"

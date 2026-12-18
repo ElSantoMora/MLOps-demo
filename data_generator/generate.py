@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Datos sinteticos con el esquema de los bizevents de sftk-airlines.
-Uso: python3 generate.py [--out data] [--seed 42] [--events-per-day 3000] [--days 14] [--scenario-sets 4]"""
+"""Synthetic data with the sftk-airlines bizevents schema.
+Usage: python3 generate.py [--out data] [--seed 42] [--events-per-day 3000] [--days 14] [--scenario-sets 4]"""
 import argparse, csv, random, statistics, string
 from collections import defaultdict
 from datetime import datetime, timedelta
@@ -10,18 +10,18 @@ COLS = ("timestamp,event.provider,passengers,results_count,origin,departure_date
         "event.id,event.kind,dt.openpipeline.source,dt.openpipeline.pipelines,total_price,flight_id,"
         "baggage_count,baggage_price,confirmation_code,passenger_name,seat_number,seat_selected,"
         "seat_category,seat_extra_cost,seat_code,user_id,email,"
-        # columnas nuevas del check-in (definidas por el equipo; no hay referencia en el backend)
+        # new check-in columns (defined by the team; there is no reference in the backend)
         "departure_time,checkin.channel,checkin.failure_reason").split(",")
 CITY = {"JFK": "New York", "LAX": "Los Angeles", "MIA": "Miami", "ORD": "Chicago", "MEX": "Mexico City",
         "SFO": "San Francisco", "DFW": "Dallas", "BOS": "Boston"}
 ROUTES = {("JFK", "LAX"): 360, ("LAX", "MIA"): 350, ("MIA", "ORD"): 280, ("MEX", "MIA"): 310,
           ("LAX", "JFK"): 400, ("ORD", "DFW"): 220, ("SFO", "BOS"): 380, ("JFK", "MIA"): 240}
-# trafico por hora del dia
+# traffic per hour of the day
 HOURS = [3, 2, 2, 2, 2, 3, 4, 5, 6, 7, 7, 7, 7, 7, 7, 7, 6, 6, 6, 6, 5, 5, 4, 3]
-P_UNAVAILABLE = 0.03   # supuesto: tasa normal de asientos no disponibles por intento de pago
-P_ZERO = 0.30          # supuesto: busquedas sin resultados
+P_UNAVAILABLE = 0.03   # assumption: normal rate of unavailable seats per payment attempt
+P_ZERO = 0.30          # assumption: searches with no results
 UTC_OFFSET = timedelta(hours=6)
-CHECKIN_SEED = 42  # lo fija main() con --seed
+CHECKIN_SEED = 42  # set by main() from --seed
 SCENARIOS = {"S0": "dia normal", "S1": "carga incompleta (el archivo se corta; llega ~40% de las filas)",
              "S2": "30% de eventos de booking sin flight_id", "S3": "total_price en otra moneda (x18) en 30%",
              "S4": "pico de seats_unavailable en JFK-LAX, 13:00 a 17:00",
@@ -31,15 +31,15 @@ SCENARIOS = {"S0": "dia normal", "S1": "carga incompleta (el archivo se corta; l
              "S8": "pases de abordar sin check-in completado (4% de los pasajeros)"}
 
 # ---- check-in ----
-# Un vuelo por ruta y dia (mismo flight_id que en las reservas). Se agregan dos rutas internacionales
-# desde MEX solo al itinerario de check-in: busquedas y reservas no cambian, asi S0-S5 siguen igual.
+# One flight per route and day (same flight_id as in the bookings). Two international routes from MEX
+# are added to the check-in itinerary only: searches and bookings do not change, so S0-S5 stay the same.
 CHECKIN_ROUTES = list(ROUTES) + [("MEX", "JFK"), ("MEX", "LAX")]
 PAX_PER_FLIGHT = (110, 160)
-CHANNELS = {"app": 45, "web": 30, "kiosk": 15, "counter": 10}   # kiosko y mostrador solo en las ultimas 3 h
-P_CHECKIN_FAIL = 0.03      # supuesto: falla normal por intento
-P_CHECKIN_RETRY = 0.5      # supuesto: reintenta despues de una falla
-P_CHECKIN_ABANDON = 0.02   # supuesto: inicia y no termina
-FAIL_REASONS = {"SEAT_UNAVAILABLE": 40, "TIMEOUT": 35, "PAYMENT_PENDING": 25}  # DOC_VALIDATION aparte
+CHANNELS = {"app": 45, "web": 30, "kiosk": 15, "counter": 10}   # kiosk and counter only in the last 3 h
+P_CHECKIN_FAIL = 0.03      # assumption: normal failure per attempt
+P_CHECKIN_RETRY = 0.5      # assumption: retries after a failure
+P_CHECKIN_ABANDON = 0.02   # assumption: starts and does not finish
+FAIL_REASONS = {"SEAT_UNAVAILABLE": 40, "TIMEOUT": 35, "PAYMENT_PENDING": 25}  # DOC_VALIDATION handled separately
 
 
 def fmt_ts(t):
@@ -76,16 +76,16 @@ def is_international(route):
 
 
 def departure(route, dep_day):
-    """Hora de salida fija por ruta y dia, entre 06:00 y 22:45."""
+    """Fixed departure time per route and day, between 06:00 and 22:45."""
     r = random.Random(f"dep-{route}-{dep_day:%Y-%m-%d}")
     return dep_day + timedelta(hours=r.randint(6, 22), minutes=r.choice([0, 15, 30, 45]))
 
 
 def checkin_events(d, day, seed, scenario=None):
-    """Check-ins con timestamp en `day`: vuelos que salen ese dia y el siguiente (ventana de 24 h a 1 h).
+    """Check-ins with a timestamp on `day`: flights departing that day and the next (window from 24 h to 1 h).
 
-    Todo el azar de un pasajero se sortea antes de mirar el dia y el escenario, con una semilla por vuelo:
-    el mismo pasajero se comporta igual en el archivo de cualquier dia y escenario, salvo lo que el escenario cambia.
+    All of a passenger's randomness is drawn before looking at the day and the scenario, with one seed per flight:
+    the same passenger behaves the same in the file of any day and scenario, except for what the scenario changes.
     """
     for dep_day in (day, day + timedelta(days=1)):
         for route in CHECKIN_ROUTES:
@@ -112,12 +112,12 @@ def checkin_events(d, day, seed, scenario=None):
                     normal_reason = "DOC_VALIDATION"
                 retry_after = timedelta(minutes=fr.uniform(10, 40))
                 if t.date() != day.date() or t.hour == 23 and t.minute >= 58:
-                    continue  # este pasajero va en el archivo de otro dia
+                    continue  # this passenger belongs to another day's file
                 pax = dict(where, confirmation_code=code, passenger_name=name, **{"checkin.channel": channel})
                 attempt(d, t, pax, seat, intl, u_fail, normal_reason, u_abandon, u_orphan, scenario)
                 if u_fail < fail_prob(t, intl, scenario) and u_retry < P_CHECKIN_RETRY:
                     t2 = t + retry_after
-                    if t2.date() == day.date() and t2 <= dep - timedelta(hours=1):  # el check-in cierra 1 h antes
+                    if t2.date() == day.date() and t2 <= dep - timedelta(hours=1):  # check-in closes 1 h before
                         attempt(d, t2, pax, seat, intl, 1.0 if scenario != "S6" else u_fail, normal_reason,
                                 1.0, u_orphan, scenario)
 
@@ -129,12 +129,12 @@ def fail_prob(t, intl, scenario):
 
 
 def attempt(d, t, pax, seat, intl, u_fail, normal_reason, u_abandon, u_orphan, scenario):
-    """Un intento de check-in: started -> (documentos) -> asiento -> completed -> pase de abordar."""
+    """One check-in attempt: started -> (documents) -> seat -> completed -> boarding pass."""
     step = lambda s: t + timedelta(seconds=s)
     s6 = scenario == "S6" and intl and 10 <= t.hour < 14
     failed = u_fail < fail_prob(t, intl, scenario)
     reason = "DOC_VALIDATION" if s6 else normal_reason
-    if scenario == "S8" and u_orphan < 0.04:  # pase de abordar sin check-in completado
+    if scenario == "S8" and u_orphan < 0.04:  # boarding pass without a completed check-in
         d.emit(step(1), "checkin.boarding_pass_issued", seat_number=seat, **pax)
         return
     d.emit(t, "checkin.started", **pax)
@@ -151,7 +151,7 @@ def attempt(d, t, pax, seat, intl, u_fail, normal_reason, u_abandon, u_orphan, s
     d.emit(step(35), "checkin.seat_confirmed", seat_number=seat, **pax)
     d.emit(step(45), "checkin.completed", seat_number=seat, **pax)
     if scenario == "S7" and pax["checkin.channel"] == "app" and 15 <= t.hour < 19:
-        return  # la app no emite el pase
+        return  # the app does not issue the pass
     d.emit(step(47), "checkin.boarding_pass_issued", seat_number=seat, **pax)
 
 
@@ -175,8 +175,8 @@ def build(day, rng, target, scenario=None):
             n = rng.randrange(10000)
             d.emit(t + timedelta(seconds=2), "auth.login_success", user_id=f"user{n:05d}",
                    email=f"user{n}@example.com")
-        # El pico no cambia la conversión a booking: así S4 no mueve la completitud ni la media de precio
-        # y solo lo detecta el modelo (ajuste del 13 de diciembre).
+        # The spike does not change the booking conversion: that way S4 moves neither completeness nor the
+        # mean price, and only the model detects it (adjustment of December 13).
         if not found or rng.random() > 0.22:
             continue
         fid = flight_id(route, dep)
@@ -191,7 +191,7 @@ def build(day, rng, target, scenario=None):
         d.emit(step(45), "booking.baggage_confirmed", flight_id=fid, baggage_count=f"{bags:.2f}",
                baggage_price=f"{30 * bags:.2f}")
         if rng.random() < 0.10:
-            continue  # abandono
+            continue  # abandon
         code = "SFTK" + "".join(rng.choices(string.ascii_uppercase + string.digits, k=14))
         d.emit(step(60), "booking.created", total_price=f"{total:.2f}", baggage_count=f"{bags:.2f}",
                confirmation_code=code, passenger_name=f"Test Passenger {rng.randrange(100000)}",
@@ -200,16 +200,16 @@ def build(day, rng, target, scenario=None):
         unavailable = rng.random() < (0.75 if spike else P_UNAVAILABLE)
         if unavailable:
             d.emit(step(75.1), "booking.seats_unavailable", **where)
-            if rng.random() < (0.7 if spike else 0.3):  # reintento
+            if rng.random() < (0.7 if spike else 0.3):  # retry
                 d.emit(step(95), "booking.payment_initiated", total_price=f"{total:.2f}", **where)
                 if spike:
                     d.emit(step(95.1), "booking.seats_unavailable", **where)
-    checkin_events(d, day, CHECKIN_SEED, scenario)  # despues de las reservas: no altera su azar
+    checkin_events(d, day, CHECKIN_SEED, scenario)  # after the bookings: does not alter their randomness
     rows = d.rows
     if scenario == "S1":
-        # El archivo se corta: solo llegan las horas del inicio del día, hasta juntar el 40% de las filas.
-        # Así baja el RowCount sin deformar las tasas por hora (un muestreo al azar rompe las parejas
-        # check-in completado / pase de abordar y el modelo lo confundiría con S7).
+        # The file is cut off: only the first hours of the day arrive, until 40% of the rows are gathered.
+        # That lowers RowCount without distorting the hourly rates (random sampling breaks the
+        # check-in completed / boarding pass pairs and the model would confuse it with S7).
         rows = sorted(rows, key=lambda r: r["_t"])[:int(len(rows) * 0.4)]
         last = rows[-1]["_t"].replace(minute=0, second=0, microsecond=0)
         rows = [r for r in rows if r["_t"] < last]
@@ -222,7 +222,7 @@ def build(day, rng, target, scenario=None):
 
 
 def checkin_count(day):
-    """Eventos de check-in de un día normal (no dependen del escenario ni del rng de reservas)."""
+    """Check-in events of a normal day (they depend on neither the scenario nor the bookings rng)."""
     d = Day(day, None)
     checkin_events(d, day, CHECKIN_SEED)
     return len(d.rows)
@@ -242,8 +242,8 @@ def main():
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--events-per-day", type=int, default=3000)
     ap.add_argument("--days", type=int, default=14)
-    # Juegos de escenarios: el primero es el 2026-12-14; cada juego extra es el día siguiente con otra semilla
-    # (mismas fallas, datos distintos), para correr S0-S8 en varias sesiones sin repetir fecha ni datos.
+    # Scenario sets: the first is 2026-12-14; each extra set is the next day with another seed
+    # (same failures, different data), so S0-S8 can run in several sessions without repeating date or data.
     ap.add_argument("--scenario-sets", type=int, default=4)
     a = ap.parse_args()
     global CHECKIN_SEED
@@ -260,11 +260,11 @@ def main():
         day = start + timedelta(days=a.days + k)
         target = a.events_per_day
         if k > 0:
-            # El check-in varía por fecha (pasajeros por vuelo); se ajustan las reservas para que el día tenga
-            # el volumen promedio de la historia y DetectAnomalies "RowCount" no lo marque en S0.
+            # Check-in varies by date (passengers per flight); bookings are adjusted so the day has the
+            # history's average volume and DetectAnomalies "RowCount" does not flag it in S0.
             target = round(statistics.mean(history_rows) - checkin_count(day))
-        for s in SCENARIOS:  # cada escenario es una version alterna del mismo dia
-            # el primer juego conserva la semilla original: sus archivos no cambian
+        for s in SCENARIOS:  # each scenario is an alternate version of the same day
+            # the first set keeps the original seed: its files do not change
             rng = random.Random(f"{a.seed}-{s}" if k == 0 else f"{a.seed}-{s}-{day:%Y-%m-%d}")
             write(out / "scenarios" / f"{s}_{day:%Y-%m-%d}.csv", build(day, rng, target, s))
     with (out / "scenarios.csv").open("w", newline="") as f:

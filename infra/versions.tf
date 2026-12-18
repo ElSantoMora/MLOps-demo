@@ -10,7 +10,7 @@ terraform {
       version = "~> 2.4"
     }
   }
-  # State local a propósito: el sandbox de Pluralsight es efímero y se recrea desde cero.
+  # Local state on purpose: the Pluralsight sandbox is ephemeral and recreated from scratch.
 }
 
 provider "aws" {

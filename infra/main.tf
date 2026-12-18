@@ -10,7 +10,7 @@ locals {
 # ---------------- S3 ----------------
 resource "aws_s3_bucket" "lake" {
   bucket        = local.bucket
-  force_destroy = true # el sandbox es efímero; destroy.sh vacía todo
+  force_destroy = true # the sandbox is ephemeral; destroy.sh empties everything
 }
 
 resource "aws_s3_bucket_public_access_block" "lake" {
@@ -30,7 +30,7 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "lake" {
   }
 }
 
-# Código del Glue job: el script y los módulos que importa.
+# Glue job code: the script and the modules it imports.
 resource "aws_s3_object" "glue_script" {
   bucket = aws_s3_bucket.lake.id
   key    = "scripts/glue/etl_job.py"
@@ -85,7 +85,7 @@ resource "aws_glue_job" "etl" {
     "--DATASET"                          = var.dataset
     "--DATABASE"                         = aws_glue_catalog_database.lake.name
     "--MODEL_PACKAGE_GROUP"              = aws_sagemaker_model_package_group.model.model_package_group_name
-    # Valores por defecto; run_scenario.sh y backfill.sh los reemplazan en cada run.
+    # Default values; run_scenario.sh and backfill.sh override them on each run.
     "--INPUT_KEY"  = "raw/scenarios/S0_2026-12-14.csv"
     "--BATCH_DATE" = "2026-12-14"
     "--SCENARIO"   = "S0"
@@ -96,6 +96,7 @@ resource "aws_glue_job" "etl" {
 # ---------------- SageMaker ----------------
 resource "aws_sagemaker_model_package_group" "model" {
   model_package_group_name        = "${var.prefix}-isolation-forest"
+  # Description kept in Spanish: changing it would replace the group (and its model versions).
   model_package_group_description = "Isolation Forest por ventanas de 1 hora (booking events)"
 }
 
@@ -143,6 +144,7 @@ resource "aws_lambda_function" "incident" {
 # ---------------- EventBridge ----------------
 resource "aws_cloudwatch_event_rule" "glue_succeeded" {
   name        = "${var.prefix}-glue-succeeded"
+  # Description kept in Spanish so the deployed rule does not change.
   description = "El Glue job terminó bien: la Lambda arma el incidente con su resumen"
   event_pattern = jsonencode({
     source        = ["aws.glue"]

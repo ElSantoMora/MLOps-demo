@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Prueba local del modelo con el mismo código que usan SageMaker y Glue (ml/features.py).
-Requiere pandas y scikit-learn (ver requirements-dev.txt). Uso: python3 check_detection.py data"""
+"""Local model check with the same code used by SageMaker and Glue (ml/features.py).
+Requires pandas and scikit-learn (see requirements-dev.txt). Usage: python3 check_detection.py data"""
 import glob, sys
 from pathlib import Path
 

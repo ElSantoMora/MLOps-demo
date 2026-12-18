@@ -1,12 +1,12 @@
-"""Glue ETL job: valida con Glue Data Quality, hace scoring con el modelo, escribe en Iceberg y deja un resumen.
+"""Glue ETL job: validates with Glue Data Quality, scores with the model, writes to Iceberg and leaves a summary.
 
-Argumentos (--NOMBRE valor):
-  BUCKET, DATASET, DATABASE, MODEL_PACKAGE_GROUP   fijos, los pone Terraform
-  INPUT_KEY     llave del CSV en el bucket, p. ej. raw/scenarios/S4_2026-12-14.csv
+Arguments (--NAME value):
+  BUCKET, DATASET, DATABASE, MODEL_PACKAGE_GROUP   fixed, set by Terraform
+  INPUT_KEY     key of the CSV in the bucket, e.g. raw/scenarios/S4_2026-12-14.csv
   BATCH_DATE    2026-12-14
-  SCENARIO      S0..S5, o BASELINE en el backfill
-  MODE          backfill | scenario   (en backfill no se usa el modelo y la Lambda no genera incidente)
-Salidas: results/<JOB_RUN_ID>.json siempre; tabla Iceberg si pasan las rules; quarantine/ si alguna falla.
+  SCENARIO      S0..S8, or BASELINE in the backfill
+  MODE          backfill | scenario   (backfill does not use the model and the Lambda creates no incident)
+Outputs: results/<JOB_RUN_ID>.json always; Iceberg table if the rules pass; quarantine/ if any fails.
 """
 import io
 import json
@@ -31,7 +31,7 @@ import dq
 import features
 
 def job_run_id(argv):
-    """--JOB_RUN_ID lo reserva Glue: no se puede pedir en getResolvedOptions, se lee de sys.argv."""
+    """Glue reserves --JOB_RUN_ID: it cannot be requested in getResolvedOptions, so it is read from sys.argv."""
     for i, a in enumerate(argv):
         if a == "--JOB_RUN_ID" and i + 1 < len(argv):
             return argv[i + 1]
@@ -49,7 +49,7 @@ TABLE = f"glue_catalog.{DATABASE}.{DATASET}"
 
 
 def log(msg, **fields):
-    """Logs estructurados en JSON con correlation_id; van a CloudWatch (y de ahí a Elasticsearch)."""
+    """Structured JSON logs with correlation_id; they go to CloudWatch (and from there to Elasticsearch)."""
     print(json.dumps({"msg": msg, "component": "glue-etl", "correlation_id": CID,
                       "job_run_id": RUN_ID, **fields}, default=str), flush=True)
 
@@ -73,7 +73,7 @@ def read_batch():
     df = df.toDF(*[c.replace(".", "_") for c in df.columns])
     booking = Fn.col("event_type").startswith("booking.")
     has_flight = Fn.col("flight_id").isNotNull() & (Fn.trim(Fn.col("flight_id")) != "")
-    # Check-in: ¿la reserva (código + vuelo) tiene un checkin.completed en el batch? Se marca en los pases.
+    # Check-in: does the booking (code + flight) have a checkin.completed in the batch? Marked on the passes.
     completed = (df.filter(Fn.col("event_type") == "checkin.completed")
                    .select("confirmation_code", "flight_id").distinct().withColumn("_done", Fn.lit(1.0)))
     df = df.join(completed, ["confirmation_code", "flight_id"], "left")
@@ -109,7 +109,7 @@ def run_dq(df):
 
 
 def latest_model():
-    """Última versión Approved del Model Registry: (bundle, versión) o (None, None)."""
+    """Latest Approved version in Model Registry: (bundle, version) or (None, None)."""
     sm = boto3.client("sagemaker")
     pkgs = sm.list_model_packages(ModelPackageGroupName=ARGS["MODEL_PACKAGE_GROUP"],
                                   ModelApprovalStatus="Approved", SortBy="CreationTime",

@@ -23,7 +23,7 @@ def test_parse_outcomes_and_quarantine():
     rules = dq.parse_outcomes(rows)
     assert rules[1] == {"rule": 'DetectAnomalies "RowCount"', "kind": "anomaly", "outcome": "Failed",
                         "message": "fuera de rango", "metrics": {"Dataset.*.RowCount": 1200.0}}
-    assert not dq.static_rule_failed(rules)  # S1: anomalía, sin cuarentena
+    assert not dq.static_rule_failed(rules)  # S1: anomaly, no quarantine
     rules.append({"rule": 'IsUnique "event_id"', "kind": "rule", "outcome": "Failed", "message": "", "metrics": {}})
     assert dq.static_rule_failed(rules)
 

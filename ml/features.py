@@ -1,9 +1,9 @@
-"""Features por hora, entrenamiento y scoring de los Isolation Forest.
+"""Hourly features, training and scoring of the Isolation Forests.
 
-Hay un detector por proceso de negocio (reservas y check-in), cada uno con sus features y su umbral:
-con un solo modelo para todo, una feature que se sale del rango queda diluida entre las demás.
-Este mismo módulo lo usan el training job de SageMaker, el Glue job (scoring) y las pruebas locales,
-para que las features sean idénticas en todos lados. Solo depende de numpy, pandas y scikit-learn.
+There is one detector per business process (bookings and check-in), each with its own features and threshold:
+with a single model for everything, one out-of-range feature gets diluted among the others.
+This same module is used by the SageMaker training job, the Glue job (scoring) and the local tests,
+so the features are identical everywhere. It only depends on numpy, pandas and scikit-learn.
 """
 import re
 
@@ -16,20 +16,20 @@ DETECTORS = {"booking": ["unav_count", "unav_rate", "zero_rate"],
              "checkin": ["ci_fail_rate", "ci_bp_gap"]}
 FEATURES = [f for fs in DETECTORS.values() for f in fs]
 CHECKIN_FEATURES = set(DETECTORS["checkin"])
-THRESHOLD_QUANTILE = 0.02   # percentil 2 del score de entrenamiento
-MIN_CONSECUTIVE_HOURS = 2   # solo hay incidente con 2 o más horas seguidas
+THRESHOLD_QUANTILE = 0.02   # 2nd percentile of the training score
+MIN_CONSECUTIVE_HOURS = 2   # an incident needs 2 or more consecutive hours
 SAMPLE_SIZE = 5
 TS_FORMAT = "%m/%d/%Y, %I:%M:%S %p"
 UNAVAILABLE, PAYMENT, SEARCH = "booking.seats_unavailable", "booking.payment_initiated", "flight.searched"
 CI_STARTED, CI_FAILED, CI_COMPLETED, CI_BOARDING_PASS = ("checkin.started", "checkin.failed", "checkin.completed",
                                                         "checkin.boarding_pass_issued")
-# Columnas que usa el modelo; el Glue job las pasa del DataFrame de Spark a pandas.
+# Columns used by the model; the Glue job passes them from the Spark DataFrame to pandas.
 COLUMNS = ["timestamp", "event_type", "event_id", "results_count", "origin", "destination", "flight_id",
            "confirmation_code", "checkin_channel", "checkin_failure_reason"]
 
 
 def normalize(df):
-    """Columnas con guion bajo (event.type -> event_type), como las deja el Glue job, y columna de hora."""
+    """Underscored columns (event.type -> event_type), as the Glue job leaves them, plus an hour column."""
     df = df.rename(columns=lambda c: c.replace(".", "_"))
     df = df.copy()
     df["hour"] = pd.to_datetime(df["timestamp"], format=TS_FORMAT).dt.floor("h")
@@ -37,13 +37,13 @@ def normalize(df):
 
 
 def hourly_features(df):
-    """Una fila por hora con eventos. Recibe la salida de normalize()."""
+    """One row per hour with events. Takes the output of normalize()."""
     counts = pd.crosstab(df["hour"], df["event_type"])
     col = lambda name: counts[name] if name in counts else 0 * counts.iloc[:, 0]
     pay, unav, searches = col(PAYMENT), col(UNAVAILABLE), col(SEARCH)
     zero = (df[df["results_count"].astype(str) == "0.00"].groupby("hour").size()
             .reindex(counts.index, fill_value=0))
-    # check-in: fallas entre intentos, y check-ins completados que no recibieron pase de abordar
+    # check-in: failures over attempts, and completed check-ins that got no boarding pass
     started, failed, completed, passes = col(CI_STARTED), col(CI_FAILED), col(CI_COMPLETED), col(CI_BOARDING_PASS)
     return pd.DataFrame({"unav_count": unav, "unav_rate": unav / (pay + 5),
                          "zero_rate": zero / (searches + 5),
@@ -62,12 +62,12 @@ def _train_detector(features, cols, seed, n_estimators):
 
 
 def train(features, seed=0, n_estimators=300):
-    """Entrena un detector por proceso con las ventanas normales; devuelve un bundle serializable con joblib."""
+    """Trains one detector per process on the normal windows; returns a bundle serializable with joblib."""
     detectors = {name: _train_detector(features, cols, seed, n_estimators) for name, cols in DETECTORS.items()}
     return {
         "detectors": detectors,
         "sklearn_version": sklearn.__version__,
-        # threshold = umbral de reservas (nombre de la métrica de la fase 1); checkin_threshold, el de check-in
+        # threshold = booking threshold (metric name from phase 1); checkin_threshold is the check-in one
         "metrics": {"train_windows": int(len(features)),
                     "train_flag_rate": max(d["train_flag_rate"] for d in detectors.values()),
                     "threshold_quantile": THRESHOLD_QUANTILE,
@@ -77,7 +77,7 @@ def train(features, seed=0, n_estimators=300):
 
 
 def score(detector, features):
-    """Agrega score, flagged y la feature que más se desvía (z-score contra el entrenamiento)."""
+    """Adds score, flagged and the feature that deviates the most (z-score against training)."""
     out = features.copy()
     out["score"] = detector["model"].score_samples(features[detector["features"]])
     out["flagged"] = out["score"] < detector["threshold"]
@@ -88,7 +88,7 @@ def score(detector, features):
 
 
 def incident_hours(scored):
-    """Horas marcadas que tienen al menos una vecina marcada (2 o más horas seguidas)."""
+    """Flagged hours that have at least one flagged neighbor (2 or more consecutive hours)."""
     hours = sorted(h.hour for h in scored.index[scored["flagged"]])
     return [h for h in hours if h - 1 in hours or h + 1 in hours]
 
@@ -99,7 +99,7 @@ def _route(value):
 
 
 def _top_route(routes, min_share=0.3):
-    """Ruta dominante solo si concentra al menos min_share de los eventos; si el pico no es de una ruta, None."""
+    """Dominant route only if it accounts for at least min_share of the events; None if the spike is not on one route."""
     if not len(routes):
         return None
     share = routes.value_counts(normalize=True)
@@ -107,15 +107,15 @@ def _top_route(routes, min_share=0.3):
 
 
 def _top(values, min_share=0.6):
-    """Valor dominante (motivo, canal, origen) si concentra al menos min_share; si no, None.
-    En check-in se pide 60%: con 30%, MEX (3 de 10 rutas) saldría como origen de cualquier falla."""
-    values = values.dropna()  # Spark deja null donde el CSV trae vacío
+    """Dominant value (reason, channel, origin) if it accounts for at least min_share; otherwise None.
+    Check-in asks for 60%: with 30%, MEX (3 of 10 routes) would show up as the origin of any failure."""
+    values = values.dropna()  # Spark leaves null where the CSV has an empty value
     values = values[values.astype(str) != ""]
     return _top_route(values, min_share)
 
 
 def _checkin_events(in_hours, reason):
-    """Eventos que explican un hallazgo de check-in: fallas, o check-ins completados sin pase de abordar."""
+    """Events that explain a check-in finding: failures, or completed check-ins without a boarding pass."""
     if reason == "ci_fail_rate":
         return in_hours[in_hours["event_type"] == CI_FAILED]
     with_pass = set(in_hours.loc[in_hours["event_type"] == CI_BOARDING_PASS, "confirmation_code"])
@@ -124,10 +124,10 @@ def _checkin_events(in_hours, reason):
 
 
 def model_finding(df, bundle, model_version=None):
-    """Hallazgo del modelo para el resumen del Glue job, o None si no hay incidente.
+    """Model finding for the Glue job summary, or None if there is no incident.
 
-    df es la salida de normalize(). Corre todos los detectores y devuelve el más desviado de su umbral
-    (el contrato con SOBA lleva un solo hallazgo del modelo). Lleva horas, motivo, ruta y una muestra de eventos.
+    df is the output of normalize(). Runs every detector and returns the one furthest from its threshold
+    (the SOBA contract carries a single model finding). It includes hours, reason, route and a sample of events.
     """
     feats = hourly_features(df)
     best = None
@@ -164,7 +164,7 @@ def model_finding(df, bundle, model_version=None):
         "threshold": round(detector["threshold"], 4),
         "sample": [{"event_id": e} for e in events["event_id"].head(SAMPLE_SIZE)],
     }
-    if checkin:  # campos opcionales del contrato: solo en hallazgos de check-in
+    if checkin:  # optional contract fields: only in check-in findings
         finding.update({
             "process": "checkin",
             "top_reason": _top(events["checkin_failure_reason"]) if reason == "ci_fail_rate" else "BOARDING_PASS_NOT_ISSUED",

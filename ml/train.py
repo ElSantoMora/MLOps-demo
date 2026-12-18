@@ -1,8 +1,8 @@
-"""Entrenamiento del Isolation Forest.
+"""Isolation Forest training.
 
-En SageMaker (contenedor scikit-learn 1.4-2, script mode) lee el canal "train" y guarda en /opt/ml/model.
-En local: python ml/train.py --train data_generator/data/baseline --model-dir build/model
-Las métricas se imprimen como "metric nombre=valor" para que SageMaker las capture con MetricDefinitions.
+On SageMaker (scikit-learn 1.4-2 container, script mode) it reads the "train" channel and saves to /opt/ml/model.
+Locally: python ml/train.py --train data_generator/data/baseline --model-dir build/model
+Metrics are printed as "metric name=value" so that SageMaker captures them with MetricDefinitions.
 """
 import argparse
 import glob

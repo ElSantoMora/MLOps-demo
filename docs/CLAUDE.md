@@ -1,8 +1,12 @@
 # docs/
 
-`plan.md` es el documento de diseño compartido con el equipo: objetivo, arquitectura, escenarios, Data Quality y modelo, contrato con SOBA, límites del sandbox, calendario y criterios de aceptación.
+`plan.md` is the design document shared with the team: goal, architecture, scenarios, Data Quality and model, SOBA contract, sandbox limits, timeline and acceptance criteria.
 
-- Cuando cambie una decisión de diseño, actualiza `plan.md` en el mismo cambio y deja la fecha y el motivo (ya hay ejemplos: Terraform, Glue 5.1, reglas de DQ, ajuste de S4).
-- La sección "Contrato de integración con SOBA" es la referencia para el otro equipo.
+- When a design decision changes, update `plan.md` in the same change and record the date and the reason (there are examples already: Terraform, Glue 5.1, DQ rules, S4 adjustment).
+- The "Integration contract with SOBA" section is the reference for the other team.
 
-`guion_demo.md` es el guion de la presentación (bloques, qué mostrar en la consola, qué decir, preguntas y plan B). Si cambian nombres de recursos, comandos o resultados de los escenarios, actualízalo también.
+`demo_script.md` is the presentation script (blocks, what to show in the console, what to say, questions and plan B). If resource names, commands or scenario results change, update it too.
+
+`demo_runs.md` lists the run IDs, Data Quality result IDs and incident files of the scenario set already run, with console links.
+
+`platform_dataset_analysis.md` analyzes the platform metrics dataset (`airline_ds`), not used by the POC yet.
