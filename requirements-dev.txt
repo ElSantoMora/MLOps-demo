@@ -5,3 +5,4 @@ pandas==2.2.3
 joblib==1.4.2
 pytest==8.3.4
 boto3
+openpyxl==3.1.5

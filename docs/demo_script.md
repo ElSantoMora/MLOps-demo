@@ -42,7 +42,7 @@ Environment: permanent account `poc-airlines` (158711196925), region `us-east-1`
 | T-30 min | Open the console tabs (list below) in **N. Virginia (us-east-1)**. The account is shared: filter by `mlops-demo` |
 | T-15 min | Athena: try the block 7 query with set 2026-12-14. If the console asks for a results location and does not let you save it (the permission set lacks `athena:UpdateWorkGroup`), ask the administrator or use the tables in this script as backup |
 | T-10 min | Logs Insights: select the groups `/aws-glue/jobs/output` and `/aws/lambda/mlops-demo-incident` |
-| T-5 min | Have the backup at hand: incidents of 2026-12-14 in `incidents/`, screenshots and the README JSON examples |
+| T-5 min | Have the backup at hand: incidents of 2026-12-14 in `incidents/`, screenshots, the README JSON examples and the anomaly workbook (`python data_generator/export_anomalies.py --date 2026-12-16`) to show where the model found each anomaly in the data |
 
 **Tabs open, in the order they are used:**
 
