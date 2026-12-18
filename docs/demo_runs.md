@@ -6,15 +6,15 @@ Scenario runs executed on December 17, 2026 in the permanent account `poc-airlin
 
 | Scenario | What was injected | Data Quality | Model | Incident |
 | --- | --- | --- | --- | --- |
-| S0 | Normal day | All 7 rules Passed | none | No incident (expected) |
-| S1 | Incomplete batch | `DetectAnomalies "RowCount"` Failed (3,500 vs lower bound 8,525) | none | medium |
-| S2 | Missing `flight_id` | `booking_flight_id_complete` Failed | not run (quarantine) | high + quarantine |
-| S3 | Prices in another currency | Price rule Failed | not run (quarantine) | high + quarantine |
+| S0 | Normal day | All 7 rules Passed | ran, no finding | No incident (expected) |
+| S1 | Incomplete batch | `DetectAnomalies "RowCount"` Failed (3,500 vs lower bound 8,525) | ran, no finding | medium |
+| S2 | Missing `flight_id` | `booking_flight_id_complete` Failed | ran, no finding | high + quarantine |
+| S3 | Prices in another currency | Price rule Failed | ran, no finding | high + quarantine |
 | S4 | Seats-unavailable spike JFK-LAX | All 7 rules Passed | booking, 13:00-16:00, JFK-LAX | medium |
 | S5 | Searches with no results | All 7 rules Passed | booking, 09:00-11:00, zero_rate | medium |
 | S6 | Check-in: document validation fails (MEX) | All 7 rules Passed | checkin, 10:00-13:00, DOC_VALIDATION, 91 passengers / 7 flights | medium |
 | S7 | Check-in: app issues no boarding pass | All 7 rules Passed | checkin, 15:00-18:00, BOARDING_PASS_NOT_ISSUED, app, 127 passengers / 13 flights | medium |
-| S8 | Boarding pass without check-in | `checkin_bp_has_checkin` Failed | not run (quarantine) | high + quarantine |
+| S8 | Boarding pass without check-in | `checkin_bp_has_checkin` Failed | ran, no finding | high + quarantine |
 
 ## Run IDs and links
 
