@@ -84,7 +84,13 @@ It returns a `JobRunId`. Then refresh Glue → `mlops-demo-etl` → **Runs**. Th
 
 Do not change the job parameters in the console (*Job details*): that edits the job itself and requires IAM permissions that the account no longer grants.
 
-For the other sessions, change the date: `2026-12-17` in the afternoon and `2026-12-16` on December 21.
+**For the other sessions, change only the date in the command.** The commands above use `2026-12-15` (test run). In Option A it is the value after `--date`; in Option B it is the date in the file name `S9_<date>.json` (that file already holds the matching `--INPUT_KEY` and `--BATCH_DATE`, so nothing else changes). The incident file and the quarantine folder take the same date.
+
+| Session | Date to use | Option A | Option B |
+| --- | --- | --- | --- |
+| Test run (December 18) | `2026-12-15` | `bash scripts/run_scenario.sh S9 --date 2026-12-15` | `aws glue start-job-run --job-name mlops-demo-etl --arguments file://scripts/live/S9_2026-12-15.json --profile poc-airlines` |
+| Afternoon session (December 18) | `2026-12-17` | `bash scripts/run_scenario.sh S9 --date 2026-12-17` | `aws glue start-job-run --job-name mlops-demo-etl --arguments file://scripts/live/S9_2026-12-17.json --profile poc-airlines` |
+| Presentation (December 21) | `2026-12-16` | `bash scripts/run_scenario.sh S9 --date 2026-12-16` | `aws glue start-job-run --job-name mlops-demo-etl --arguments file://scripts/live/S9_2026-12-16.json --profile poc-airlines` |
 
 ## What happens and how long it takes
 
